@@ -7,6 +7,12 @@
 将多步 Agent 从“不可复现的黑盒脚本”，升级为具备 **持久化断点、三态人工审批、双向 MCP 护栏、0-Token 确定性回放与自动化消融评测** 的生产级编排工作台。
 
 <p>
+  <a href="./README.md"><img src="https://img.shields.io/badge/语言-简体中文-2563EB?style=flat-square" alt="简体中文" /></a>
+  <a href="./README_EN.md"><img src="https://img.shields.io/badge/Language-English-475569?style=flat-square" alt="English" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" alt="License: MIT" /></a>
+</p>
+
+<p>
   <img src="https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+" />
   <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/LangGraph-1.3-1C3C3C?style=flat-square" alt="LangGraph 1.3" />
@@ -28,9 +34,9 @@
 
 <br />
 
-<img src="docs/screenshots/hero-canvas-diff.png" alt="RelayFlow 工作流编排 IDE：结构化节点卡片、条件分支高亮、分叉节点 Diff 与双栏执行控制台" width="100%" />
+<img src="docs/screenshots/relayflow-demo.gif" alt="RelayFlow 完整实操演示：IDE 画布运行 → 三态 HITL 审批预览 → Grounding 核验 → FastMCP S2C 脱敏 → 20 题 A/B 消融评测" width="100%" />
 
-<sub>RelayFlow IDE 主工作台：支持节点结构化参数卡片、条件分支路径着色、Time-Travel 分叉 Diff（<code>DIFF CHANGED / SAME</code>）与可拖拽双栏 Execution Console</sub>
+<sub>实机录屏：一键发起工作流 → LangGraph 断点挂起与三态 HITL 审批（Dry-Run 预览 + TTL）→ 恢复执行与 Grounding 证据核验 → FastMCP 双向护栏 S2C 脱敏 → 20 题 A/B 消融评测</sub>
 
 </div>
 
@@ -266,11 +272,18 @@ RelayFlow/
 │           ├── TracePopover.tsx       # Grounding 核验与节点级 Time-Travel 分叉抽屉
 │           ├── McpSandbox.tsx         # FastMCP 双向护栏红队沙盒
 │           └── EvalDashboard.tsx      # 20 题 A/B 消融评测看板
-├── docs/screenshots/          # 真实运行态实景截图
+├── docs/screenshots/          # 真实运行态实景截图与演示 GIF
 ├── docker-compose.yml         # 可选 PostgreSQL (pgvector) + Redis Streams
 ├── .env.example               # 环境变量模板（默认零 Key 真跑）
+├── LICENSE                    # MIT 开源协议
 ├── DESIGN.md                  # 视觉与交互设计规范
 └── PRODUCT.md                 # 产品定义与边界说明
 ```
 
 </details>
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](./LICENSE) 开源，欢迎学习、二次开发与交流。
