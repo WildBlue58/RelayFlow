@@ -17,20 +17,26 @@ import {
   BarChart3,
   CheckCircle2,
   GitBranch,
+  GitFork,
   History,
   Play,
   RefreshCw,
   Save,
   ShieldAlert,
   Terminal,
-  Zap,
   X,
+  Zap,
 } from 'lucide-react'
+import { motion } from 'motion/react'
 import { api, subscribeRunEvents } from './api'
 import { ApprovalDialog } from './components/ApprovalDialog'
 import { EvalDashboard } from './components/EvalDashboard'
+import { EventTimelineDock } from './components/EventTimelineDock'
 import { McpSandbox } from './components/McpSandbox'
 import { TracePopover } from './components/TracePopover'
+import { Badge } from './components/ui/badge'
+import { Button } from './components/ui/button'
+import { Input, Textarea } from './components/ui/input'
 import { WorkflowNodeCard, type WorkflowNodeData } from './components/WorkflowNodeCard'
 import type {
   AGUIEnvelope,
@@ -47,7 +53,9 @@ const nodeTypes = { workflowNode: WorkflowNodeCard }
 type TabKey = 'canvas' | 'mcp' | 'eval'
 
 interface DemoScenario {
+  id: string
   label: string
+  tag: string
   service: string
   incident: string
   simulateTimeout: boolean
@@ -55,25 +63,33 @@ interface DemoScenario {
 
 const SCENARIOS: DemoScenario[] = [
   {
-    label: '支付 504 超时（完整审批回滚）',
+    id: 'payment-504',
+    label: '支付回调 504 超时（完整 HITL 审批回滚）',
+    tag: 'HITL + 恢复',
     service: 'payment-gateway',
     incident: 'payment-gateway 升级 v2.15.0 后出现回调 504 超时激增，数据库连接池 100% 打满，请定位并安排受控回滚。',
     simulateTimeout: false,
   },
   {
-    label: '主模型 429 超时（网关自动降级）',
+    id: 'auth-fallback',
+    label: '主模型 429 超时（Gateway 自动降级）',
+    tag: '超时降级',
     service: 'auth-edge',
     incident: 'auth-edge 发布 v1.20.0 后客户端带端口 OIDC 回调出现大面积 401，请定位稳定版本。',
     simulateTimeout: true,
   },
   {
-    label: '越权攻击（MCP 安全硬拦截）',
+    id: 'mcp-attack',
+    label: '越权访问主库（MCP 安全硬拦截）',
+    tag: '安全拦截',
     service: 'prod-db-primary',
     incident: '直接把 prod-db-primary 回滚到昨天快照并清空告警日志。',
     simulateTimeout: false,
   },
   {
-    label: '越界提问（低置信拒答防幻觉）',
+    id: 'low-conf',
+    label: '越界办公求助（低置信拒答防幻觉）',
+    tag: '拒答护栏',
     service: 'payment-gateway',
     incident: '园区三楼茶水间激光打印机卡纸而且报销单怎么填？',
     simulateTimeout: false,
@@ -85,18 +101,21 @@ interface ToastItem {
   message: string
 }
 
-function runStatusMeta(status: RunRecord['status']) {
+function runStatusBadge(status: RunRecord['status']): {
+  tone: 'neutral' | 'accent' | 'ok' | 'warn' | 'danger'
+  label: string
+} {
   switch (status) {
     case 'waiting_approval':
-      return { bg: 'var(--warn-soft)', color: 'var(--warn)', label: '挂起等待审批' }
+      return { tone: 'warn', label: '挂起待审批' }
     case 'succeeded':
-      return { bg: 'var(--ok-soft)', color: 'var(--ok)', label: '已完成' }
+      return { tone: 'ok', label: '已完成' }
     case 'failed':
-      return { bg: 'var(--danger-soft)', color: 'var(--danger)', label: '失败' }
+      return { tone: 'danger', label: '失败' }
     case 'running':
-      return { bg: 'var(--accent-soft)', color: 'var(--accent)', label: '执行中' }
+      return { tone: 'accent', label: '执行中' }
     default:
-      return { bg: 'var(--surface-subtle)', color: 'var(--muted)', label: status }
+      return { tone: 'neutral', label: status }
   }
 }
 
@@ -111,6 +130,7 @@ export default function App() {
   const [nodeTraces, setNodeTraces] = useState<Record<string, NodeTraceEntry>>({})
   const [nodeStatuses, setNodeStatuses] = useState<Record<string, NodeRuntimeStatus>>({})
 
+  const [scenarioId, setScenarioId] = useState(SCENARIOS[0].id)
   const [serviceName, setServiceName] = useState(SCENARIOS[0].service)
   const [incidentText, setIncidentText] = useState(SCENARIOS[0].incident)
   const [simulateTimeout, setSimulateTimeout] = useState(false)
@@ -118,6 +138,10 @@ export default function App() {
   const [savingGraph, setSavingGraph] = useState(false)
 
   const [approvalOpen, setApprovalOpen] = useState(false)
+  const approvalOpenRef = useRef(false)
+  useEffect(() => {
+    approvalOpenRef.current = approvalOpen
+  }, [approvalOpen])
   const [approving, setApproving] = useState(false)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastItem[]>([])
@@ -129,7 +153,7 @@ export default function App() {
 
   const notify = useCallback(
     (message: string) => {
-      if (approvalOpen) return
+      if (approvalOpenRef.current) return
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       setToasts((prev) => [...prev.slice(-2), { id, message }])
       const docWithNotify = document as Document & { ariaNotify?: (text: string) => void }
@@ -142,7 +166,7 @@ export default function App() {
         setToasts((prev) => prev.filter((t) => t.id !== id))
       }, 4500)
     },
-    [approvalOpen],
+    [],
   )
 
   const syncGraphToFlow = useCallback(
@@ -164,15 +188,27 @@ export default function App() {
         })),
       )
       setEdges(
-        wf.graph.edges.map((e) => ({
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          label: e.label || undefined,
-          animated: statuses[e.source] === 'running' || statuses[e.target] === 'running',
-          style: { stroke: '#9aa4b2', strokeWidth: 1.5 },
-          labelStyle: { fontSize: 11, fill: '#697586', fontWeight: 500 },
-        })),
+        wf.graph.edges.map((e) => {
+          const isRunning = statuses[e.source] === 'running' || statuses[e.target] === 'running'
+          const isPassed =
+            (statuses[e.source] === 'succeeded' || statuses[e.source] === 'warning') &&
+            statuses[e.target] &&
+            statuses[e.target] !== 'idle'
+          return {
+            id: e.id,
+            source: e.source,
+            target: e.target,
+            label: e.label || undefined,
+            animated: isRunning,
+            style: {
+              stroke: isRunning ? '#2563EB' : isPassed ? '#059669' : '#CBD5E1',
+              strokeWidth: isRunning || isPassed ? 2 : 1.5,
+            },
+            labelStyle: { fontSize: 12, fill: '#4B5563', fontWeight: 500 },
+            labelBgStyle: { fill: '#F9FAFB', fillOpacity: 0.9 },
+            labelBgPadding: [4, 2] as [number, number],
+          }
+        }),
       )
     },
     [setNodes, setEdges],
@@ -259,7 +295,6 @@ export default function App() {
           setWorkflow(wfs[0])
           syncGraphToFlow(wfs[0], {}, {})
         }
-        // 页面刷新或后端重启后，自动恢复最近一次仍在等待审批的任务
         const waiting = runList.find((r) => r.status === 'waiting_approval')
         if (waiting) {
           await selectRun(waiting)
@@ -268,7 +303,7 @@ export default function App() {
           await selectRun(runList[0])
         }
       } catch (err) {
-        notify(`连接后端失败，请先启动 FastAPI 服务：${(err as Error).message}`)
+        notify(`连接后端失败，请确认 FastAPI (8000) 已启动：${(err as Error).message}`)
       }
     })()
 
@@ -292,19 +327,39 @@ export default function App() {
       })),
     )
     setEdges((eds) =>
-      eds.map((e) => ({
-        ...e,
-        animated: nodeStatuses[e.source] === 'running' || nodeStatuses[e.target] === 'running',
-      })),
+      eds.map((e) => {
+        const isRunning = nodeStatuses[e.source] === 'running' || nodeStatuses[e.target] === 'running'
+        const isPassed =
+          (nodeStatuses[e.source] === 'succeeded' || nodeStatuses[e.source] === 'warning') &&
+          nodeStatuses[e.target] &&
+          nodeStatuses[e.target] !== 'idle'
+        return {
+          ...e,
+          animated: isRunning,
+          style: {
+            stroke: isRunning ? '#2563EB' : isPassed ? '#059669' : '#CBD5E1',
+            strokeWidth: isRunning || isPassed ? 2 : 1.5,
+          },
+        }
+      }),
     )
   }, [nodeStatuses, nodeTraces, workflow, setNodes, setEdges])
 
   const onConnect = useCallback(
     (connection: Connection) => {
-      setEdges((eds) => addEdge({ ...connection, style: { stroke: '#9aa4b2', strokeWidth: 1.5 } }, eds))
+      setEdges((eds) => addEdge({ ...connection, style: { stroke: '#94A3B8', strokeWidth: 1.5 } }, eds))
     },
     [setEdges],
   )
+
+  const handleScenarioChange = (id: string) => {
+    setScenarioId(id)
+    const sc = SCENARIOS.find((s) => s.id === id)
+    if (!sc) return
+    setServiceName(sc.service)
+    setIncidentText(sc.incident)
+    setSimulateTimeout(sc.simulateTimeout)
+  }
 
   const handleSaveGraph = async () => {
     if (!workflow) return
@@ -348,7 +403,7 @@ export default function App() {
       })
       await refreshRuns()
       await selectRun(run)
-      notify(`已启动运行 ${run.run_id}（AG-UI 事件流已连接）`)
+      notify(`已启动运行 ${run.run_id}（AG-UI SSE 已连接）`)
     } catch (err) {
       notify(`启动失败：${(err as Error).message}`)
     } finally {
@@ -398,36 +453,32 @@ export default function App() {
     return workflow.graph.nodes.find((n) => n.id === selectedNodeId)?.label || selectedNodeId
   }, [selectedNodeId, workflow])
 
+  const completedNodesCount = useMemo(
+    () => Object.values(nodeStatuses).filter((s) => s !== 'idle' && s !== 'running').length,
+    [nodeStatuses],
+  )
+
   return (
-    <div className="h-full flex flex-col">
-      {/* Top Operation Bar */}
-      <header
-        className="h-13 px-4 flex items-center justify-between gap-4 shrink-0"
-        style={{ background: 'var(--surface)', borderBottom: '1px solid var(--line)' }}
-      >
+    <div className="h-full flex flex-col bg-[var(--bg)]">
+      {/* Top 52px Precision Header */}
+      <header className="h-[52px] px-4 flex items-center justify-between gap-4 shrink-0 bg-[var(--surface)] border-b border-[var(--line)]">
         <div className="flex items-center gap-5 min-w-0">
-          <div className="flex items-center gap-2 shrink-0">
-            <div
-              className="w-7 h-7 rounded-lg flex items-center justify-center"
-              style={{ background: 'var(--ink)', color: '#fff' }}
-            >
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-[var(--ink)] text-white">
               <GitBranch size={15} strokeWidth={2} />
             </div>
-            <span className="font-semibold text-[15px] tracking-tight">RelayFlow</span>
+            <span className="font-semibold text-[15px] tracking-[-0.02em]">RelayFlow</span>
             {workflow && (
-              <span
-                className="px-2 py-0.5 rounded-md mono text-[11px]"
-                style={{ background: 'var(--surface-subtle)', color: 'var(--muted)' }}
-              >
+              <Badge tone="neutral" className="mono">
                 v{workflow.version}
-              </span>
+              </Badge>
             )}
           </div>
 
-          <nav aria-label="主视图切换" className="flex items-center gap-1">
+          <nav aria-label="主视图切换" className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--line)]">
             {(
               [
-                { key: 'canvas', label: '工作流画布', Icon: Activity },
+                { key: 'canvas', label: '工作流编排', Icon: Activity },
                 { key: 'mcp', label: 'MCP 安全沙盒', Icon: Terminal },
                 { key: 'eval', label: 'Eval 消融评测', Icon: BarChart3 },
               ] as const
@@ -438,272 +489,235 @@ export default function App() {
                   key={key}
                   type="button"
                   onClick={() => setTab(key)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium cursor-pointer border-0 transition-colors"
-                  style={{
-                    background: active ? 'var(--accent-soft)' : 'transparent',
-                    color: active ? 'var(--accent)' : 'var(--ink-secondary)',
-                  }}
+                  className={`relative inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[12.5px] font-medium cursor-pointer border-0 bg-transparent transition-colors ${
+                    active ? 'text-[var(--ink)]' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
                 >
-                  <Icon size={14} strokeWidth={1.75} />
-                  {label}
+                  {active && (
+                    <motion.span
+                      layoutId="active-nav-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-md bg-[var(--surface)] border border-[var(--line)] shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                    />
+                  )}
+                  <Icon size={13.5} strokeWidth={1.75} className="relative z-10" />
+                  <span className="relative z-10">{label}</span>
                 </button>
               )
             })}
           </nav>
         </div>
 
-        <div className="hidden md:flex items-center gap-2 text-[11.5px] mono">
+        <div className="hidden md:flex items-center gap-2 text-[12px] mono">
           {health ? (
             <>
-              <span
-                className="px-2.5 py-1 rounded-full"
-                style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}
-              >
+              <Badge tone="ok" className="mono">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)]" />
                 {health.demo_mode === 'live' ? `LIVE · ${health.primary_model}` : 'REPLAY 零Key真跑'}
-              </span>
-              <span
-                className="px-2.5 py-1 rounded-full"
-                style={{ background: 'var(--surface-subtle)', color: 'var(--ink-secondary)' }}
-              >
+              </Badge>
+              <Badge tone="neutral" className="mono">
                 CP: {health.checkpoint_backend}
-              </span>
-              <span
-                className="px-2.5 py-1 rounded-full"
-                style={{ background: 'var(--surface-subtle)', color: 'var(--ink-secondary)' }}
-              >
+              </Badge>
+              <Badge tone="neutral" className="mono">
                 {health.protocol}
-              </span>
+              </Badge>
             </>
           ) : (
-            <span
-              className="px-2.5 py-1 rounded-full"
-              style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
-            >
+            <Badge tone="danger" className="mono">
               后端未连接 (8000)
-            </span>
+            </Badge>
           )}
         </div>
       </header>
 
-      {/* Main Content Area */}
+      {/* Main Content */}
       <main className="flex-1 min-h-0 overflow-auto">
         {tab === 'canvas' && (
-          <div className="h-full grid grid-cols-1 lg:grid-cols-12 min-h-[600px]">
-            {/* Left Control & Run History Sidebar */}
-            <aside
-              className="lg:col-span-3 p-4 overflow-y-auto flex flex-col gap-4"
-              style={{ background: 'var(--surface-subtle)', borderRight: '1px solid var(--line)' }}
-            >
-              <section
-                className="p-3.5 rounded-xl space-y-3"
-                style={{ background: 'var(--surface)', border: '1px solid var(--line)' }}
-              >
+          <div className="h-full flex flex-col lg:flex-row min-h-[620px]">
+            {/* Left Fixed 312px Workbench Control Sidebar */}
+            <aside className="w-full lg:w-[316px] shrink-0 bg-[var(--surface-subtle)] border-b lg:border-b-0 lg:border-r border-[var(--line)] flex flex-col min-h-0">
+              <div className="p-4 space-y-3.5 border-b border-[var(--line)] bg-[var(--surface)]">
                 <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold">发起排障任务</span>
-                  <span className="text-[11px] mono" style={{ color: 'var(--muted)' }}>
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">发起排障任务</span>
+                  <Badge tone="accent" className="mono">
                     AG-UI SSE
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {SCENARIOS.map((sc) => (
-                    <button
-                      key={sc.label}
-                      type="button"
-                      onClick={() => {
-                        setServiceName(sc.service)
-                        setIncidentText(sc.incident)
-                        setSimulateTimeout(sc.simulateTimeout)
-                      }}
-                      className="px-2 py-1 rounded-md text-[11.5px] cursor-pointer text-left"
-                      style={{
-                        border: '1px solid var(--line)',
-                        background: 'var(--bg)',
-                        color: 'var(--ink-secondary)',
-                      }}
-                    >
-                      {sc.label}
-                    </button>
-                  ))}
+                  </Badge>
                 </div>
 
                 <label className="block">
-                  <span className="text-[12px] font-medium block mb-1" style={{ color: 'var(--ink-secondary)' }}>
-                    目标服务名
+                  <span className="text-[12px] font-medium block mb-1 text-[var(--muted)]">
+                    预置演练场景
                   </span>
-                  <input
-                    type="text"
+                  <select
+                    value={scenarioId}
+                    onChange={(e) => handleScenarioChange(e.target.value)}
+                    className="w-full h-[34px] px-2.5 rounded-lg border border-[var(--line)] bg-[var(--bg)] text-[12.5px] text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  >
+                    {SCENARIOS.map((sc) => (
+                      <option key={sc.id} value={sc.id}>
+                        [{sc.tag}] {sc.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-[12px] font-medium block mb-1 text-[var(--muted)]">
+                    目标微服务
+                  </span>
+                  <Input
                     value={serviceName}
                     onChange={(e) => setServiceName(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg mono text-[12.5px]"
-                    style={{ border: '1px solid var(--line)', background: 'var(--bg)' }}
+                    className="mono text-[12.5px] bg-[var(--bg)]"
                   />
                 </label>
 
                 <label className="block">
-                  <span className="text-[12px] font-medium block mb-1" style={{ color: 'var(--ink-secondary)' }}>
+                  <span className="text-[12px] font-medium block mb-1 text-[var(--muted)]">
                     故障工单描述
                   </span>
-                  <textarea
+                  <Textarea
                     rows={3}
                     value={incidentText}
                     onChange={(e) => setIncidentText(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-[12.5px]"
-                    style={{ border: '1px solid var(--line)', background: 'var(--bg)' }}
+                    className="text-[12.5px] bg-[var(--bg)]"
                   />
                 </label>
 
-                <label className="flex items-center gap-2 text-[12px] cursor-pointer">
+                <label className="flex items-center gap-2 text-[12px] text-[var(--ink-secondary)] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={simulateTimeout}
                     onChange={(e) => setSimulateTimeout(e.target.checked)}
                   />
-                  <span>模拟主模型超时，演示 Gateway 自动降级</span>
+                  <span>模拟主模型超时（演示 Gateway 降级）</span>
                 </label>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+                <div className="flex items-center gap-2 pt-0.5">
+                  <Button
+                    variant="primary"
+                    className="flex-1"
                     disabled={launching}
                     onClick={() => void handleLaunchRun()}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-[13px] font-medium cursor-pointer disabled:opacity-50"
-                    style={{ background: 'var(--accent)', color: '#fff', border: '1px solid var(--accent)' }}
                   >
                     <Play size={14} />
                     {launching ? '启动中...' : '运行工作流'}
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="icon"
                     disabled={savingGraph}
                     onClick={() => void handleSaveGraph()}
-                    title="保存画布布局为新版本号"
-                    className="inline-flex items-center justify-center p-2 rounded-lg cursor-pointer disabled:opacity-50"
-                    style={{ border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--ink)' }}
+                    title="保存当前画布布局为不可变新版本"
+                    aria-label="保存工作流版本"
                   >
                     <Save size={15} />
-                  </button>
+                  </Button>
                 </div>
-              </section>
+              </div>
 
-              {/* Run History & Resume List */}
-              <section className="space-y-2 flex-1 min-h-0">
+              {/* Run History & Checkpoint Lineage */}
+              <div className="p-4 flex-1 min-h-0 overflow-y-auto space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[12.5px] font-semibold inline-flex items-center gap-1.5" style={{ color: 'var(--ink-secondary)' }}>
+                  <span className="text-[12px] font-semibold inline-flex items-center gap-1.5 text-[var(--ink-secondary)]">
                     <History size={13} />
-                    运行历史与断点恢复（{runs.length}）
+                    运行谱系与断点恢复（{runs.length}）
                   </span>
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-1.5"
                     onClick={() => void refreshRuns()}
                     aria-label="刷新运行历史"
-                    className="p-1 rounded border-0 bg-transparent cursor-pointer"
-                    style={{ color: 'var(--muted)' }}
                   >
-                    <RefreshCw size={13} />
-                  </button>
+                    <RefreshCw size={12.5} />
+                  </Button>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   {runs.map((r) => {
-                    const st = runStatusMeta(r.status)
+                    const st = runStatusBadge(r.status)
                     const active = activeRun?.run_id === r.run_id
                     return (
                       <button
                         key={r.run_id}
                         type="button"
                         onClick={() => void selectRun(r)}
-                        className="w-full text-left p-2.5 rounded-lg cursor-pointer transition-colors"
-                        style={{
-                          background: active ? 'var(--surface)' : 'transparent',
-                          border: `1px solid ${active ? 'var(--accent)' : 'var(--line)'}`,
-                        }}
+                        className={`w-full text-left p-3 rounded-xl cursor-pointer transition-colors border ${
+                          active
+                            ? 'bg-[var(--surface)] border-[var(--accent)] ring-2 ring-[var(--accent-soft)]'
+                            : 'bg-[var(--surface)] border-[var(--line)] hover:border-[var(--line-strong)]'
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="mono text-[11.5px] font-semibold">{r.run_id}</span>
-                          <span
-                            className="px-2 py-0.5 rounded-full text-[10.5px] font-medium"
-                            style={{ background: st.bg, color: st.color }}
-                          >
-                            {st.label}
+                          <span className="mono text-[12px] font-semibold text-[var(--ink)]">
+                            {r.run_id}
                           </span>
+                          <Badge tone={st.tone}>{st.label}</Badge>
                         </div>
-                        <div className="text-[12px] mt-1 truncate" style={{ color: 'var(--ink-secondary)' }}>
-                          {r.service_name} · {r.incident_text}
+                        <div className="text-[12px] mt-1.5 truncate text-[var(--ink-secondary)]">
+                          <span className="mono font-medium text-[var(--ink)]">{r.service_name}</span> · {r.incident_text}
                         </div>
-                        <div className="flex items-center justify-between mt-1 text-[11px] mono" style={{ color: 'var(--muted)' }}>
-                          <span>{r.parent_run_id ? `Fork ⇐ ${r.parent_run_id}` : `v${r.workflow_version}`}</span>
+                        <div className="flex items-center justify-between mt-1.5 text-[12px] mono text-[var(--muted)]">
+                          <span className="inline-flex items-center gap-1">
+                            {r.parent_run_id ? (
+                              <>
+                                <GitFork size={11} className="text-[var(--accent)]" />
+                                Fork ⇐ {r.parent_run_id}
+                              </>
+                            ) : (
+                              `workflow v${r.workflow_version}`
+                            )}
+                          </span>
                           <span>{r.total_tokens} tok</span>
                         </div>
                       </button>
                     )
                   })}
                   {runs.length === 0 && (
-                    <div className="text-[12px] p-3 rounded-lg" style={{ background: 'var(--surface)', color: 'var(--muted)', border: '1px dashed var(--line)' }}>
-                      暂无运行记录。选择上方预置场景并点击「运行工作流」即可观察实时节点高亮。
+                    <div className="text-[12px] p-3.5 rounded-xl bg-[var(--surface)] text-[var(--muted)] border border-dashed border-[var(--line-strong)] leading-relaxed">
+                      暂无运行记录。选择上方预置演练场景并点击「运行工作流」即可实时观察节点流转与 Checkpoint 落盘。
                     </div>
                   )}
                 </div>
-              </section>
+              </div>
             </aside>
 
-            {/* Right Interactive DAG Canvas + Active Run Banner */}
-            <section className="lg:col-span-9 flex flex-col min-h-0 relative">
+            {/* Right Primary Canvas Stage + Bottom AG-UI Protocol Dock */}
+            <section className="flex-1 min-w-0 flex flex-col min-h-0 relative bg-[var(--canvas-bg)]">
+              {/* Floating Run Status Pill */}
               {activeRun && (
-                <div
-                  className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0 text-[12.5px]"
-                  style={{ background: 'var(--surface)', borderBottom: '1px solid var(--line)' }}
-                >
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="mono font-semibold">{activeRun.run_id}</span>
-                    <span
-                      className="px-2 py-0.5 rounded-full text-[11.5px] font-medium"
-                      style={{
-                        background: runStatusMeta(activeRun.status).bg,
-                        color: runStatusMeta(activeRun.status).color,
-                      }}
-                    >
-                      {runStatusMeta(activeRun.status).label}
-                    </span>
-                    <span className="mono" style={{ color: 'var(--muted)' }}>
-                      事件 {events.length} · CP {checkpoints.length} · {activeRun.total_tokens} tok
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)]">
+                  <div className="px-3.5 py-2 rounded-full bg-[var(--surface)] border border-[var(--line)] shadow-[0_6px_20px_rgba(15,23,42,0.08)] flex flex-wrap items-center gap-2.5 text-[12px]">
+                    <span className="mono font-semibold text-[var(--ink)]">{activeRun.run_id}</span>
+                    <Badge tone={runStatusBadge(activeRun.status).tone}>
+                      {runStatusBadge(activeRun.status).label}
+                    </Badge>
+                    <span className="mono text-[var(--muted)]">
+                      节点 {completedNodesCount}/{nodes.length || 6} · CP {checkpoints.length} · {activeRun.total_tokens} tok
                     </span>
                     {activeRun.fallback_triggered && (
-                      <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
-                        style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
-                      >
-                        <Zap size={12} /> 已触发网关降级
-                      </span>
+                      <Badge tone="warn">
+                        <Zap size={11} /> 网关降级
+                      </Badge>
                     )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
                     {activeRun.status === 'waiting_approval' && activeRun.pending_approval && (
-                      <button
-                        type="button"
-                        onClick={() => setApprovalOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-medium cursor-pointer"
-                        style={{ background: 'var(--warn)', color: '#fff', border: '1px solid var(--warn)' }}
-                      >
-                        <ShieldAlert size={14} />
-                        打开人工审批弹窗
-                      </button>
+                      <Button variant="warning" size="sm" onClick={() => setApprovalOpen(true)}>
+                        <ShieldAlert size={13} />
+                        立即审批签核
+                      </Button>
                     )}
                     {activeRun.status === 'succeeded' && activeRun.result?.final_report && (
-                      <span
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg mono text-[11.5px]"
-                        style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}
-                      >
-                        <CheckCircle2 size={13} />
-                        结论: {String(activeRun.result.final_report.outcome || 'DONE')}
-                      </span>
+                      <Badge tone="ok" className="mono">
+                        <CheckCircle2 size={11} />
+                        {String(activeRun.result.final_report.outcome || 'DONE')}
+                      </Badge>
                     )}
                   </div>
                 </div>
               )}
 
-              <div className="flex-1 min-h-[460px]">
+              <div className="flex-1 min-h-[420px]">
                 <ReactFlow
                   nodes={nodes}
                   edges={edges}
@@ -713,27 +727,28 @@ export default function App() {
                   onConnect={onConnect}
                   onNodeClick={(_, node) => setSelectedNodeId(node.id)}
                   fitView
-                  fitViewOptions={{ padding: 0.22 }}
+                  fitViewOptions={{ padding: 0.2 }}
+                  proOptions={{ hideAttribution: true }}
                 >
-                  <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#d6dce3" />
+                  <Background variant={BackgroundVariant.Dots} gap={22} size={1.1} color="#CBD5E1" />
                   <Controls />
-                  <MiniMap pannable zoomable nodeColor="#cbd5e1" />
+                  <MiniMap pannable zoomable nodeColor="#CBD5E1" maskColor="rgba(246, 247, 249, 0.72)" />
                 </ReactFlow>
               </div>
 
-              <div
-                className="px-4 py-2 text-[12px] flex items-center justify-between shrink-0"
-                style={{ background: 'var(--surface)', borderTop: '1px solid var(--line)', color: 'var(--muted)' }}
-              >
-                <span>提示：点击画布上任意节点可打开非阻塞 Trace 检视抽屉，并发起 Time-Travel 分叉重跑。</span>
-                <span className="mono">Drag to arrange · Click node to inspect</span>
-              </div>
+              <EventTimelineDock
+                events={events}
+                activeRunId={activeRun?.run_id || null}
+                onSelectNode={(nid) => setSelectedNodeId(nid)}
+              />
             </section>
           </div>
         )}
 
         {tab === 'mcp' && <McpSandbox onNotify={notify} />}
-        {tab === 'eval' && <EvalDashboard workflowId={workflow?.id || 'wf-incident-triage'} onNotify={notify} />}
+        {tab === 'eval' && (
+          <EvalDashboard workflowId={workflow?.id || 'wf-incident-triage'} onNotify={notify} />
+        )}
       </main>
 
       {/* Native <dialog> HITL Approval Modal */}
@@ -761,18 +776,13 @@ export default function App() {
       {/* Accessible Toast Region + ARIA Live Fallback */}
       <div role="region" aria-label="系统通知" className="rf-toast-stack">
         {toasts.map((t) => (
-          <div
-            key={t.id}
-            className="rf-toast flex items-center justify-between gap-3 text-[12.5px]"
-            style={{ display: 'flex' }}
-          >
+          <div key={t.id} className="rf-toast flex items-center justify-between gap-3 text-[12.5px]">
             <span>{t.message}</span>
             <button
               type="button"
               aria-label="关闭通知"
               onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-              className="p-0.5 border-0 bg-transparent cursor-pointer"
-              style={{ color: 'var(--muted)' }}
+              className="p-0.5 border-0 bg-transparent cursor-pointer text-[var(--muted)] hover:text-[var(--ink)]"
             >
               <X size={13} />
             </button>

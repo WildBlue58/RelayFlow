@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { GitFork, History, Terminal, X } from 'lucide-react'
 import type { AGUIEnvelope, CheckpointItem, NodeTraceEntry } from '../types'
+import { Badge } from './ui/badge'
+import { Button } from './ui/button'
+import { Input } from './ui/input'
 
 interface TracePopoverProps {
   open: boolean
@@ -41,17 +44,13 @@ export function TracePopover({
     if (!el) return
     if (open && nodeId) {
       try {
-        if (!el.matches(':popover-open')) {
-          el.showPopover?.()
-        }
+        if (!el.matches(':popover-open')) el.showPopover?.()
       } catch {
         el.setAttribute('open', '')
       }
     } else {
       try {
-        if (el.matches(':popover-open')) {
-          el.hidePopover?.()
-        }
+        if (el.matches(':popover-open')) el.hidePopover?.()
       } catch {
         el.removeAttribute('open')
       }
@@ -85,153 +84,118 @@ export function TracePopover({
       className="rf-inspector"
       aria-labelledby={titleId}
     >
-      <div
-        className="px-4 py-3 flex items-center justify-between gap-2 shrink-0"
-        style={{ background: 'var(--surface-subtle)', borderBottom: '1px solid var(--line)' }}
-      >
-        <div>
-          <h2 id={titleId} className="text-[14px] font-semibold m-0">
+      <div className="px-4 py-3.5 flex items-center justify-between gap-2 shrink-0 bg-[var(--surface-subtle)] border-b border-[var(--line)]">
+        <div className="min-w-0">
+          <h2 id={titleId} className="text-[14.5px] font-semibold m-0 truncate">
             {nodeLabel || nodeId || '节点检视器'}
           </h2>
-          <div className="text-[11px] mono" style={{ color: 'var(--muted)' }}>
+          <div className="text-[12px] mono text-[var(--muted)] mt-0.5">
             node_id: {nodeId || '—'}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="关闭节点检视抽屉"
-          className="p-1.5 rounded-md border-0 bg-transparent cursor-pointer"
-          style={{ color: 'var(--ink-secondary)' }}
-        >
+        <Button variant="ghost" size="icon" onClick={onClose} aria-label="关闭节点检视抽屉">
           <X size={16} />
-        </button>
+        </Button>
       </div>
 
-      <div className="p-4 overflow-y-auto space-y-4 flex-1 text-[13px]">
-        <section>
-          <div className="text-[12px] font-semibold mb-1.5" style={{ color: 'var(--ink-secondary)' }}>
-            执行结果摘要
-          </div>
+      <div className="p-4 overflow-y-auto space-y-5 flex-1 text-[13px]">
+        <section className="space-y-2.5">
+          <div className="text-[12px] font-semibold text-[var(--ink-secondary)]">执行结果摘要</div>
           {trace ? (
-            <div className="space-y-2">
-              <div
-                className="p-3 rounded-lg leading-relaxed"
-                style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
-              >
+            <>
+              <div className="p-3 rounded-xl leading-relaxed bg-[var(--bg)] border border-[var(--line)]">
                 {trace.summary}
               </div>
               <div className="grid grid-cols-3 gap-2 text-[12px] mono">
-                <div className="p-2 rounded-md" style={{ border: '1px solid var(--line-soft)' }}>
-                  <div style={{ color: 'var(--muted)' }}>状态</div>
+                <div className="p-2.5 rounded-lg border border-[var(--line-soft)] bg-[var(--surface)]">
+                  <div className="text-[12px] text-[var(--muted)]">状态</div>
                   <div className="font-semibold mt-0.5">{trace.status}</div>
                 </div>
-                <div className="p-2 rounded-md" style={{ border: '1px solid var(--line-soft)' }}>
-                  <div style={{ color: 'var(--muted)' }}>耗时</div>
+                <div className="p-2.5 rounded-lg border border-[var(--line-soft)] bg-[var(--surface)]">
+                  <div className="text-[12px] text-[var(--muted)]">耗时</div>
                   <div className="font-semibold mt-0.5">{trace.latency_ms} ms</div>
                 </div>
-                <div className="p-2 rounded-md" style={{ border: '1px solid var(--line-soft)' }}>
-                  <div style={{ color: 'var(--muted)' }}>Tokens</div>
+                <div className="p-2.5 rounded-lg border border-[var(--line-soft)] bg-[var(--surface)]">
+                  <div className="text-[12px] text-[var(--muted)]">Tokens</div>
                   <div className="font-semibold mt-0.5">{trace.tokens}</div>
                 </div>
               </div>
               <details>
-                <summary className="cursor-pointer text-[12px] font-medium" style={{ color: 'var(--accent)' }}>
-                  查看结构化输出 JSON
+                <summary className="cursor-pointer text-[12px] font-medium text-[var(--accent)]">
+                  展开节点结构化输出 JSON
                 </summary>
-                <pre
-                  className="mt-2 p-2.5 rounded-lg mono text-[11.5px] overflow-x-auto max-h-56"
-                  style={{ background: '#11161d', color: '#e6edf3' }}
-                >
+                <pre className="mt-2 p-3 rounded-xl mono text-[12px] overflow-x-auto max-h-56 bg-[#0F172A] text-[#E2E8F0]">
                   {JSON.stringify(trace.output, null, 2)}
                 </pre>
               </details>
-            </div>
+            </>
           ) : (
-            <div
-              className="p-3 rounded-lg text-[12.5px]"
-              style={{ background: 'var(--surface-subtle)', color: 'var(--muted)' }}
-            >
-              该节点尚未产生执行记录。点击顶部「运行工作流」后可实时观察节点 Trace。
+            <div className="p-3 rounded-xl text-[12.5px] bg-[var(--surface-subtle)] text-[var(--muted)]">
+              该节点尚未执行。运行工作流后此处将显示耗时、Token 与结构化输出。
             </div>
           )}
         </section>
 
-        <section>
-          <div className="flex items-center gap-1.5 text-[12px] font-semibold mb-1.5" style={{ color: 'var(--ink-secondary)' }}>
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-secondary)]">
             <GitFork size={13} />
             Time-Travel 分叉重放（Checkpoint Fork）
           </div>
           {canFork && matchedCheckpoint ? (
-            <div
-              className="p-3 rounded-lg space-y-2.5"
-              style={{ background: 'var(--surface-subtle)', border: '1px solid var(--line)' }}
-            >
-              <div className="text-[11.5px] mono" style={{ color: 'var(--muted)' }}>
-                基线 Checkpoint: {matchedCheckpoint.checkpoint_id.slice(0, 18)}...
+            <div className="p-3.5 rounded-xl space-y-3 bg-[var(--surface-subtle)] border border-[var(--line)]">
+              <div className="text-[12px] mono text-[var(--muted)]">
+                Checkpoint: {matchedCheckpoint.checkpoint_id.slice(0, 20)}...
               </div>
               <label className="block">
-                <span className="text-[12px] block mb-1" style={{ color: 'var(--ink-secondary)' }}>
-                  覆盖规划提示词（可选，验证策略变更）
+                <span className="text-[12px] block mb-1.5 text-[var(--ink-secondary)]">
+                  覆盖规划提示词（可选）
                 </span>
-                <input
-                  type="text"
-                  placeholder="例如：优先验证只读降级方案，仅在错误率>5%时回滚"
+                <Input
+                  placeholder="例如：优先验证只读降级，仅错误率 > 5% 才回滚"
                   value={promptOverride}
                   onChange={(e) => setPromptOverride(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-md text-[12.5px]"
-                  style={{ border: '1px solid var(--line)', background: 'var(--surface)' }}
                 />
               </label>
-              <label className="flex items-center gap-2 text-[12px] cursor-pointer">
+              <label className="flex items-center gap-2 text-[12px] text-[var(--ink-secondary)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={simTimeout}
                   onChange={(e) => setSimTimeout(e.target.checked)}
                 />
-                <span>在分叉分支模拟主模型 429 超时，触发 Gateway 自动降级</span>
+                <span>在分叉分支模拟主模型超时（验证 Gateway 自动降级）</span>
               </label>
-              <button
-                type="button"
-                disabled={forking}
-                onClick={handleFork}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-[12.5px] font-medium cursor-pointer disabled:opacity-50"
-                style={{ background: 'var(--accent)', color: '#fff', border: '1px solid var(--accent)' }}
-              >
+              <Button variant="primary" className="w-full" disabled={forking} onClick={() => void handleFork()}>
                 <History size={14} />
                 {forking ? '正在派生分叉运行...' : '从此节点 Time-Travel 分叉重跑'}
-              </button>
+              </Button>
             </div>
           ) : (
-            <div className="text-[12px]" style={{ color: 'var(--muted)' }}>
-              需先完成至少一步 Checkpoint 落盘后方可从此节点发起分叉重放。
+            <div className="text-[12px] text-[var(--muted)]">
+              需先完成至少一步 Checkpoint 持久化后方可发起分叉重放。
             </div>
           )}
         </section>
 
-        <section>
-          <div className="flex items-center gap-1.5 text-[12px] font-semibold mb-1.5" style={{ color: 'var(--ink-secondary)' }}>
+        <section className="space-y-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-secondary)]">
             <Terminal size={13} />
-            AG-UI 1.0 协议事件流（{nodeEvents.length}）
+            节点 AG-UI 事件（{nodeEvents.length}）
           </div>
           {nodeEvents.length === 0 ? (
-            <div className="text-[12px]" style={{ color: 'var(--muted)' }}>暂无节点事件。</div>
+            <div className="text-[12px] text-[var(--muted)]">暂无节点事件。</div>
           ) : (
             <div className="space-y-1.5">
               {nodeEvents.map((ev) => (
                 <div
                   key={ev.seq}
-                  className="p-2 rounded-md mono text-[11px]"
-                  style={{ border: '1px solid var(--line-soft)', background: 'var(--bg)' }}
+                  className="px-2.5 py-2 rounded-lg mono text-[12px] flex items-center justify-between border border-[var(--line-soft)] bg-[var(--bg)]"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold" style={{ color: 'var(--accent)' }}>
-                      #{ev.seq} {ev.event.type}
-                    </span>
-                    <span style={{ color: 'var(--muted)' }}>
-                      {new Date(ev.createdAt).toLocaleTimeString()}
-                    </span>
-                  </div>
+                  <Badge tone="accent" className="mono text-[12px]">
+                    #{ev.seq} {ev.event.type}
+                  </Badge>
+                  <span className="text-[var(--muted)]">
+                    {new Date(ev.createdAt).toLocaleTimeString()}
+                  </span>
                 </div>
               ))}
             </div>

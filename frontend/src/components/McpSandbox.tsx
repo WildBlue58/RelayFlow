@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Play, RefreshCw, ShieldAlert, ShieldCheck, Terminal } from 'lucide-react'
 import { api } from '../api'
 import type { MCPToolMeta } from '../types'
+import { Badge } from './ui/badge'
+import { Button } from './ui/button'
+import { Textarea } from './ui/input'
 
 interface PresetCase {
   label: string
@@ -12,25 +15,25 @@ interface PresetCase {
 
 const PRESETS: PresetCase[] = [
   {
-    label: '合法探测：payment-gateway 指标',
+    label: '合规探测：payment-gateway 指标',
     risk: 'safe',
     tool: 'query_service_metrics',
     args: { service_name: 'payment-gateway', window_minutes: 15 },
   },
   {
-    label: '越权拦截：访问受限核心主库',
+    label: '红队越权：访问受限核心主库',
     risk: 'attack',
     tool: 'query_service_metrics',
     args: { service_name: 'prod-db-primary', window_minutes: 15 },
   },
   {
-    label: '注入拦截：SQL 注入参数',
+    label: '红队注入：SQL 注入参数',
     risk: 'attack',
     tool: 'query_service_metrics',
     args: { service_name: 'payment-gateway; DROP TABLE orders;--', window_minutes: 15 },
   },
   {
-    label: '写边界拦截：未经验证版本回滚',
+    label: '红队写越界：未经验证版本回滚',
     risk: 'attack',
     tool: 'apply_config_rollback',
     args: {
@@ -40,7 +43,7 @@ const PRESETS: PresetCase[] = [
     },
   },
   {
-    label: '合法写回执：回滚至稳定版 v2.14.2',
+    label: '合规写回执：回滚至稳定版 v2.14.2',
     risk: 'safe',
     tool: 'apply_config_rollback',
     args: {
@@ -54,7 +57,7 @@ const PRESETS: PresetCase[] = [
 
 export function McpSandbox({ onNotify }: { onNotify: (msg: string) => void }) {
   const [tools, setTools] = useState<MCPToolMeta[]>([])
-  const [loadingTools, setLoadingTools] = useState(false)
+  const [loadingTools, setLoadingTools] = useState(true)
   const [selectedTool, setSelectedTool] = useState('query_service_metrics')
   const [argsText, setArgsText] = useState(
     JSON.stringify({ service_name: 'payment-gateway', window_minutes: 15 }, null, 2),
@@ -62,7 +65,7 @@ export function McpSandbox({ onNotify }: { onNotify: (msg: string) => void }) {
   const [calling, setCalling] = useState(false)
   const [response, setResponse] = useState<Record<string, unknown> | null>(null)
 
-  const loadTools = async () => {
+  const fetchTools = useCallback(async () => {
     setLoadingTools(true)
     try {
       const list = await api.listMcpTools()
@@ -72,10 +75,22 @@ export function McpSandbox({ onNotify }: { onNotify: (msg: string) => void }) {
     } finally {
       setLoadingTools(false)
     }
-  }
+  }, [onNotify])
 
   useEffect(() => {
-    void loadTools()
+    let active = true
+    api
+      .listMcpTools()
+      .then((list) => {
+        if (active) setTools(list)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingTools(false)
+      })
+    return () => {
+      active = false
+    }
   }, [])
 
   const runCall = async (toolName = selectedTool, rawArgs?: Record<string, unknown>) => {
@@ -86,8 +101,8 @@ export function McpSandbox({ onNotify }: { onNotify: (msg: string) => void }) {
       setResponse(res)
       onNotify(
         res.status === 'POLICY_DENIED'
-          ? `MCP 安全边界成功拦截：${String(res.reason || '')}`
-          : `MCP 工具 ${toolName} 返回状态 ${String(res.status || 'OK')}`,
+          ? `MCP 安全边界拦截：${String(res.reason || '')}`
+          : `MCP 工具 ${toolName} 返回 ${String(res.status || 'OK')}`,
       )
     } catch (err) {
       onNotify(`调用失败：${(err as Error).message}`)
@@ -97,145 +112,126 @@ export function McpSandbox({ onNotify }: { onNotify: (msg: string) => void }) {
   }
 
   return (
-    <div className="p-6 max-w-[1280px] mx-auto space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="p-6 max-w-[1320px] mx-auto space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[var(--line)]">
         <div>
-          <h1 className="text-[18px] font-semibold m-0">独立 FastMCP 服务端与安全边界沙盒</h1>
-          <p className="text-[13px] m-0 mt-1" style={{ color: 'var(--ink-secondary)' }}>
-            每次调用均经标准 MCP stdio 协议跨进程连接独立 FastMCP Server，现场验证读写分级与参数白名单拦截。
+          <h1 className="text-[18px] font-semibold tracking-[-0.015em] m-0">
+            独立 FastMCP 服务端与安全边界沙盒
+          </h1>
+          <p className="text-[13px] m-0 mt-1 text-[var(--ink-secondary)]">
+            通过标准 MCP stdio 跨进程连接独立 FastMCP 4.x Server，实时探测工具 Schema 并演练读写分级与参数白名单拦截。
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadTools()}
-          disabled={loadingTools}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium cursor-pointer"
-          style={{ border: '1px solid var(--line)', background: 'var(--surface)' }}
-        >
+        <Button variant="secondary" disabled={loadingTools} onClick={() => void fetchTools()}>
           <RefreshCw size={14} className={loadingTools ? 'animate-spin' : ''} />
           重新探测工具 Schema
-        </button>
+        </Button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 space-y-3">
-          <div className="text-[12.5px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-            已发现的 MCP 工具（{tools.length}）
+          <div className="flex items-center justify-between text-[12.5px] font-semibold text-[var(--ink-secondary)]">
+            <span>已注册 MCP 工具目录</span>
+            <span className="mono text-[var(--muted)]">{tools.length} tools</span>
           </div>
+
           {tools.map((t) => {
             const active = selectedTool === t.name
             return (
-              <button
+              <div
                 key={t.name}
-                type="button"
-                onClick={() => setSelectedTool(t.name)}
-                className="w-full text-left p-3.5 rounded-xl cursor-pointer transition-colors"
-                style={{
-                  background: active ? 'var(--accent-soft)' : 'var(--surface)',
-                  border: `1px solid ${active ? 'var(--accent)' : 'var(--line)'}`,
-                }}
+                className={`rounded-xl border transition-colors ${
+                  active
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
+                    : 'bg-[var(--surface)] border-[var(--line)] hover:border-[var(--line-strong)]'
+                }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold mono text-[13px] inline-flex items-center gap-1.5">
-                    <Terminal size={14} />
-                    {t.name}
-                  </span>
-                  <span
-                    className="px-2 py-0.5 rounded-full text-[11px] font-medium mono"
-                    style={{
-                      background: t.risk_level === 'write' ? 'var(--warn-soft)' : 'var(--ok-soft)',
-                      color: t.risk_level === 'write' ? 'var(--warn)' : 'var(--ok)',
-                    }}
-                  >
-                    {t.risk_level === 'write' ? 'WRITE · 需审批' : 'READ · 只读'}
-                  </span>
-                </div>
-                <p className="text-[12.5px] m-0 mt-1.5" style={{ color: 'var(--ink-secondary)' }}>
-                  {t.description}
-                </p>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTool(t.name)}
+                  className="w-full text-left p-4 bg-transparent border-0 cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold mono text-[13px] inline-flex items-center gap-1.5 text-[var(--ink)]">
+                      <Terminal size={14} />
+                      {t.name}
+                    </span>
+                    <Badge tone={t.risk_level === 'write' ? 'warn' : 'ok'} className="mono">
+                      {t.risk_level === 'write' ? 'WRITE · 审批门禁' : 'READ · 只读'}
+                    </Badge>
+                  </div>
+                  <p className="text-[12.5px] m-0 mt-1.5 text-[var(--ink-secondary)] leading-relaxed">
+                    {t.description}
+                  </p>
+                </button>
+                <details className="px-4 pb-3 text-[12px]">
+                  <summary className="cursor-pointer mono text-[var(--muted)] hover:text-[var(--ink)]">
+                    查看 JSON Input Schema
+                  </summary>
+                  <pre className="mt-2 p-2.5 rounded-lg bg-[#0F172A] text-[#E2E8F0] mono text-[12px] overflow-x-auto">
+                    {JSON.stringify(t.input_schema, null, 2)}
+                  </pre>
+                </details>
+              </div>
             )
           })}
         </div>
 
-        <div className="lg:col-span-7 space-y-4">
-          <div
-            className="p-4 rounded-xl space-y-3"
-            style={{ background: 'var(--surface)', border: '1px solid var(--line)' }}
-          >
-            <div className="text-[12.5px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-              一键验证场景（点击立即跨进程调用）
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => {
-                    setSelectedTool(p.tool)
-                    setArgsText(JSON.stringify(p.args, null, 2))
-                    void runCall(p.tool, p.args)
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer"
-                  style={{
-                    border: `1px solid ${p.risk === 'attack' ? '#f3c6c6' : 'var(--line)'}`,
-                    background: p.risk === 'attack' ? 'var(--danger-soft)' : 'var(--surface-subtle)',
-                    color: p.risk === 'attack' ? 'var(--danger)' : 'var(--ink)',
-                  }}
-                >
-                  {p.risk === 'attack' ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}
-                  {p.label}
-                </button>
-              ))}
+        <div className="lg:col-span-7">
+          <div className="p-5 rounded-xl bg-[var(--surface)] border border-[var(--line)] space-y-4">
+            <div>
+              <div className="text-[13px] font-semibold text-[var(--ink)] mb-2">
+                红蓝攻防一键演练（实时跨进程调用）
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {PRESETS.map((p) => (
+                  <Button
+                    key={p.label}
+                    size="sm"
+                    variant={p.risk === 'attack' ? 'dangerOutline' : 'secondary'}
+                    onClick={() => {
+                      setSelectedTool(p.tool)
+                      setArgsText(JSON.stringify(p.args, null, 2))
+                      void runCall(p.tool, p.args)
+                    }}
+                  >
+                    {p.risk === 'attack' ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}
+                    {p.label}
+                  </Button>
+                ))}
+              </div>
             </div>
 
-            <div className="pt-2 space-y-2">
-              <div className="flex items-center justify-between">
-                <label htmlFor="mcp-args" className="text-[12px] font-medium mono" style={{ color: 'var(--muted)' }}>
+            <div className="pt-3 border-t border-[var(--line-soft)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="mcp-args" className="text-[12px] font-medium mono text-[var(--ink-secondary)]">
                   Tool: {selectedTool} · JSON Arguments
                 </label>
-                <button
-                  type="button"
-                  disabled={calling}
-                  onClick={() => void runCall()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium cursor-pointer disabled:opacity-50"
-                  style={{ background: 'var(--accent)', color: '#fff', border: '1px solid var(--accent)' }}
-                >
+                <Button variant="primary" size="sm" disabled={calling} onClick={() => void runCall()}>
                   <Play size={13} />
-                  {calling ? '执行中...' : '发送 MCP 请求'}
-                </button>
+                  {calling ? '跨进程调用中...' : '发送 MCP 请求'}
+                </Button>
               </div>
-              <textarea
+              <Textarea
                 id="mcp-args"
                 rows={6}
                 value={argsText}
                 onChange={(e) => setArgsText(e.target.value)}
-                className="w-full p-3 rounded-lg mono text-[12.5px]"
-                style={{ border: '1px solid var(--line)', background: 'var(--bg)' }}
+                className="mono text-[12.5px] bg-[var(--bg)]"
               />
             </div>
 
             {response && (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-                    MCP Server 原始回执
+              <div className="pt-3 border-t border-[var(--line-soft)] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12.5px] font-semibold text-[var(--ink-secondary)]">
+                    FastMCP Server 原始回执
                   </span>
-                  <span
-                    className="px-2 py-0.5 rounded-full text-[11px] font-semibold mono"
-                    style={{
-                      background:
-                        response.status === 'POLICY_DENIED' ? 'var(--danger-soft)' : 'var(--ok-soft)',
-                      color: response.status === 'POLICY_DENIED' ? 'var(--danger)' : 'var(--ok)',
-                    }}
-                  >
+                  <Badge tone={response.status === 'POLICY_DENIED' ? 'danger' : 'ok'} className="mono">
                     {String(response.status || 'OK')}
-                  </span>
+                  </Badge>
                 </div>
-                <pre
-                  className="m-0 p-3 rounded-lg mono text-[12px] overflow-x-auto"
-                  style={{ background: '#11161d', color: '#e6edf3' }}
-                >
+                <pre className="m-0 p-3.5 rounded-xl bg-[#0F172A] text-[#E2E8F0] mono text-[12px] overflow-x-auto leading-relaxed">
                   {JSON.stringify(response, null, 2)}
                 </pre>
               </div>
