@@ -436,13 +436,21 @@ export default function App() {
       workflow.graph.edges.map((e) => {
         const isRunning = nodeStatuses[e.source] === 'running' || nodeStatuses[e.target] === 'running'
         const isBlocked = nodeStatuses[e.source] === 'blocked' || nodeStatuses[e.target] === 'blocked'
-        const isPassed =
-          (nodeStatuses[e.source] === 'succeeded' || nodeStatuses[e.source] === 'warning') &&
-          Boolean(nodeStatuses[e.target]) &&
-          nodeStatuses[e.target] !== 'idle'
         const isAltBranch =
           (e.source === 'llm_planner' && e.target === 'answer_verifier') ||
           (e.source === 'approval_gate' && e.target === 'answer_verifier')
+        const tookApproval = Boolean(nodeStatuses.approval_gate && nodeStatuses.approval_gate !== 'idle')
+        const tookRollback = Boolean(
+          nodeStatuses.mcp_execute_rollback && nodeStatuses.mcp_execute_rollback !== 'idle',
+        )
+        const skippedAlt =
+          (e.source === 'llm_planner' && e.target === 'answer_verifier' && tookApproval) ||
+          (e.source === 'approval_gate' && e.target === 'answer_verifier' && tookRollback)
+        const isPassed =
+          !skippedAlt &&
+          (nodeStatuses[e.source] === 'succeeded' || nodeStatuses[e.source] === 'warning') &&
+          Boolean(nodeStatuses[e.target]) &&
+          nodeStatuses[e.target] !== 'idle'
         return {
           id: e.id,
           source: e.source,
