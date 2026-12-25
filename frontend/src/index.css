@@ -1,0 +1,262 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root {
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --surface-subtle: #f1f2f0;
+  --ink: #11161d;
+  --ink-secondary: #475262;
+  --muted: #697586;
+  --line: #dfe3e8;
+  --line-soft: #eceff3;
+  --accent: #2553eb;
+  --accent-hover: #1d44c7;
+  --accent-soft: #eef3ff;
+  --ok: #0f7b5f;
+  --ok-soft: #ecf8f3;
+  --warn: #b45309;
+  --warn-soft: #fef7ec;
+  --danger: #c22e2e;
+  --danger-soft: #fef2f2;
+  --sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  caret-color: var(--accent);
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native modal dialog (Modern Web Guidance) */
+dialog.rf-modal {
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  max-width: min(560px, calc(100vw - 32px));
+  width: 100%;
+  box-shadow: 0 20px 50px rgba(17, 22, 29, 0.16);
+}
+
+dialog.rf-modal:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.rf-modal::backdrop {
+  background: rgba(17, 22, 29, 0.42);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Non-modal top-layer inspector drawer via Popover API */
+dialog.rf-inspector[popover] {
+  margin: 0;
+  inset: 56px 16px 16px auto;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 72px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 16px 40px rgba(17, 22, 29, 0.12);
+  overflow: hidden;
+}
+
+dialog.rf-inspector[popover]:is(:popover-open, .\:popover-open) {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Persistent accessible toast region */
+.rf-toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.rf-toast[popover] {
+  position: static;
+  margin: 0;
+  pointer-events: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 10px 14px;
+  max-width: 360px;
+  box-shadow: 0 10px 28px rgba(17, 22, 29, 0.12);
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rf-toast[popover] {
+    transition: none;
+  }
+}
+
+/* Responsive semantic table with sticky headers & container-query stacking */
+.rf-table-wrap {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(560px, 68vh);
+  container-type: inline-size;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.rf-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+
+.rf-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  text-align: left;
+  font-weight: 600;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.rf-table tbody th,
+.rf-table tbody td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: top;
+  text-align: left;
+}
+
+.rf-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--surface);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.rf-table tbody tr:last-child th,
+.rf-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.rf-table tbody tr:hover td,
+.rf-table tbody tr:hover th {
+  background: #fafbfc;
+}
+
+@container (width < 600px) {
+  .rf-table,
+  .rf-table thead,
+  .rf-table tbody,
+  .rf-table tr,
+  .rf-table th,
+  .rf-table td {
+    display: block;
+  }
+
+  .rf-table thead {
+    display: none;
+  }
+
+  .rf-table tbody tr {
+    margin: 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .rf-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    background: var(--surface-subtle);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .rf-table tbody td::before {
+    content: attr(data-label) ": ";
+    font-weight: 600;
+    color: var(--muted);
+  }
+}
+
+/* React Flow crisp engineering aesthetic */
+.react-flow__controls {
+  box-shadow: none !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 8px !important;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: var(--surface) !important;
+  border-bottom: 1px solid var(--line-soft) !important;
+  color: var(--ink) !important;
+}
+
+.react-flow__minimap {
+  border: 1px solid var(--line) !important;
+  border-radius: 8px !important;
+  background: var(--surface) !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
