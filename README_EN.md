@@ -7,6 +7,7 @@
 Turn fragile, non-deterministic multi-step agent scripts into a production-grade visual orchestration workbench with **persistent checkpoints, 3-state HITL approvals, bidirectional FastMCP guardrails, 0-token deterministic replay, and automated A/B ablation evals**.
 
 <p>
+  <a href="https://WildBlue58.github.io/RelayFlow/"><img src="https://img.shields.io/badge/Live_Demo-GitHub_Pages-F97316?style=flat-square&logo=githubpages&logoColor=white" alt="Live Demo on GitHub Pages" /></a>
   <a href="./README.md"><img src="https://img.shields.io/badge/语言-简体中文-475569?style=flat-square" alt="简体中文" /></a>
   <a href="./README_EN.md"><img src="https://img.shields.io/badge/Language-English-2563EB?style=flat-square" alt="English" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" alt="License: MIT" /></a>
@@ -175,6 +176,8 @@ flowchart LR
 ---
 
 ## 30-Second Quickstart
+
+> **Instant Live Demo**: Try **[https://WildBlue58.github.io/RelayFlow/](https://WildBlue58.github.io/RelayFlow/)** directly in your browser (runs in an in-browser sandbox covering the workflow IDE, 3-state HITL approval, Undo, MCP guardrails, and the 20-case A/B eval dashboard; run locally below for the full Python LangGraph + FastMCP `stdio` backend).
 
 ### Prerequisites
 - **Python 3.12+** and [`uv`](https://docs.astral.sh/uv/)

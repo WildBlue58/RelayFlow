@@ -7,6 +7,7 @@
 将多步 Agent 从“不可复现的黑盒脚本”，升级为具备 **持久化断点、三态人工审批、双向 MCP 护栏、0-Token 确定性回放与自动化消融评测** 的生产级编排工作台。
 
 <p>
+  <a href="https://WildBlue58.github.io/RelayFlow/"><img src="https://img.shields.io/badge/在线体验-GitHub_Pages_Demo-F97316?style=flat-square&logo=githubpages&logoColor=white" alt="在线体验 GitHub Pages Demo" /></a>
   <a href="./README.md"><img src="https://img.shields.io/badge/语言-简体中文-2563EB?style=flat-square" alt="简体中文" /></a>
   <a href="./README_EN.md"><img src="https://img.shields.io/badge/Language-English-475569?style=flat-square" alt="English" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" alt="License: MIT" /></a>
@@ -175,6 +176,8 @@ flowchart LR
 ---
 
 ## 30 秒快速上手
+
+> **免安装在线试玩**：直接打开 **[https://WildBlue58.github.io/RelayFlow/](https://WildBlue58.github.io/RelayFlow/)**（浏览器内置沙盒模式，支持完整交互体验画布、三态审批、Undo、MCP 双向护栏与 20 题 A/B 评测；如需真实 SQLite WAL 持久化与跨进程 FastMCP `stdio` 后端，请按下方本地启动）。
 
 ### 环境要求
 - **Python 3.12+** 与 [`uv`](https://docs.astral.sh/uv/)

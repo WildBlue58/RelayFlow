@@ -1,3 +1,4 @@
+import { staticDemoApi, subscribeStaticRunEvents } from './staticDemo'
 import type {
   AGUIEnvelope,
   CheckpointItem,
@@ -12,6 +13,8 @@ import type {
   WorkflowRecord,
 } from './types'
 
+export const IS_STATIC_DEMO = import.meta.env.VITE_STATIC_DEMO === 'true'
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
@@ -24,7 +27,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
-export const api = {
+const remoteApi = {
   health: () => req<HealthInfo>('/api/health'),
   listWorkflows: () => req<WorkflowRecord[]>('/api/workflows'),
   saveWorkflow: (payload: {
@@ -122,12 +125,17 @@ export const api = {
     }),
 }
 
+export const api: typeof remoteApi = IS_STATIC_DEMO ? staticDemoApi : remoteApi
+
 export function subscribeRunEvents(
   runId: string,
   lastEventId: number,
   onEvent: (env: AGUIEnvelope) => void,
   onError?: () => void,
 ): () => void {
+  if (IS_STATIC_DEMO) {
+    return subscribeStaticRunEvents(runId, lastEventId, onEvent)
+  }
   const url = `/api/runs/${runId}/events?last_event_id=${lastEventId}`
   const es = new EventSource(url)
   es.addEventListener('agui', (ev) => {
