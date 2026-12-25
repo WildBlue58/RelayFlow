@@ -67,10 +67,20 @@ class RunCreateRequest(BaseModel):
 
 
 class ApprovalRequest(BaseModel):
-    decision: Literal["approve", "reject"]
+    decision: Literal["approve", "override", "reject"]
     idempotency_key: str
     comment: str = ""
     override_target_version: str | None = None
+    override_arguments: dict[str, Any] | None = None
+
+
+class UndoRunRequest(BaseModel):
+    idempotency_key: str
+    comment: str = ""
+
+
+class ReplaySnapshotCreateRequest(BaseModel):
+    label: str = ""
 
 
 class ForkRunRequest(BaseModel):
@@ -79,6 +89,7 @@ class ForkRunRequest(BaseModel):
     prompt_override: str | None = None
     service_name_override: str | None = None
     simulate_primary_timeout: bool = False
+    replay_snapshot_id: str | None = None
 
 
 class MCPToolCallRequest(BaseModel):

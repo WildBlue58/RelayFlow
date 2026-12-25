@@ -17,7 +17,9 @@ from app.schemas import (
     EvalTriggerRequest,
     ForkRunRequest,
     MCPToolCallRequest,
+    ReplaySnapshotCreateRequest,
     RunCreateRequest,
+    UndoRunRequest,
     WorkflowCreateRequest,
 )
 from app.storage import storage
@@ -153,9 +155,67 @@ async def approve_run(run_id: str, req: ApprovalRequest) -> dict[str, Any]:
             idempotency_key=req.idempotency_key,
             comment=req.comment,
             override_target_version=req.override_target_version,
+            override_arguments=req.override_arguments,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/runs/{run_id}/undo")
+async def undo_run(run_id: str, req: UndoRunRequest) -> dict[str, Any]:
+    try:
+        return await runtime.undo_executed_rollback(
+            run_id,
+            idempotency_key=req.idempotency_key,
+            comment=req.comment,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/runs/{run_id}/evidence-bundle")
+async def get_evidence_bundle(run_id: str) -> dict[str, Any]:
+    try:
+        return await runtime.build_evidence_bundle(run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/runs/{run_id}/host-calls")
+async def list_run_host_calls(run_id: str) -> list[dict[str, Any]]:
+    rec = await storage.get_run(run_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="运行记录不存在")
+    return await storage.list_host_calls(run_id)
+
+
+@app.post("/api/runs/{run_id}/snapshot")
+async def create_run_snapshot(run_id: str, req: ReplaySnapshotCreateRequest) -> dict[str, Any]:
+    try:
+        return await runtime.create_replay_snapshot(run_id, label=req.label)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/snapshots")
+async def list_snapshots() -> list[dict[str, Any]]:
+    return await storage.list_replay_snapshots()
+
+
+@app.post("/api/snapshots/{snapshot_id}/replay")
+async def replay_snapshot(snapshot_id: str) -> dict[str, Any]:
+    try:
+        return await runtime.replay_from_snapshot(snapshot_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/runs/{run_id}/diff")
+async def diff_runs(run_id: str, compare_to: str = Query(...)) -> dict[str, Any]:
+    try:
+        return await runtime.diff_runs(base_run_id=compare_to, target_run_id=run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.post("/api/runs/{run_id}/fork")
@@ -168,6 +228,7 @@ async def fork_run(run_id: str, req: ForkRunRequest) -> dict[str, Any]:
             prompt_override=req.prompt_override,
             service_name_override=req.service_name_override,
             simulate_primary_timeout=req.simulate_primary_timeout,
+            replay_snapshot_id=req.replay_snapshot_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

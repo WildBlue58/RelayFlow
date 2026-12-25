@@ -322,6 +322,35 @@ class RelayStorage:
                     output_preview TEXT NOT NULL,
                     trace_json TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS host_call_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    node_id TEXT NOT NULL,
+                    call_kind TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    request_json TEXT NOT NULL,
+                    response_json TEXT NOT NULL,
+                    latency_ms INTEGER NOT NULL DEFAULT 0,
+                    replayed_from_snapshot TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_host_call_logs_run_seq
+                    ON host_call_logs (run_id, seq);
+
+                CREATE TABLE IF NOT EXISTS replay_snapshots (
+                    snapshot_id TEXT PRIMARY KEY,
+                    source_run_id TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    service_name TEXT NOT NULL,
+                    incident_text TEXT NOT NULL,
+                    call_count INTEGER NOT NULL,
+                    calls_json TEXT NOT NULL,
+                    digest_sha256 TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             await db.commit()
@@ -827,6 +856,174 @@ class RelayStorage:
                     }
                     for cr in case_rows
                 ],
+            }
+
+
+    async def append_host_call(
+        self,
+        *,
+        run_id: str,
+        node_id: str,
+        call_kind: str,
+        target: str,
+        request_payload: dict[str, Any],
+        response_payload: dict[str, Any],
+        latency_ms: int = 0,
+        replayed_from_snapshot: str | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        async with aiosqlite.connect(self.db_path) as db:
+            cur = await db.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM host_call_logs WHERE run_id = ?",
+                (run_id,),
+            )
+            row = await cur.fetchone()
+            seq = int(row[0]) + 1 if row else 1
+            await db.execute(
+                """
+                INSERT INTO host_call_logs (
+                    run_id, seq, node_id, call_kind, target,
+                    request_json, response_json, latency_ms,
+                    replayed_from_snapshot, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    seq,
+                    node_id,
+                    call_kind,
+                    target,
+                    json.dumps(request_payload, ensure_ascii=False),
+                    json.dumps(response_payload, ensure_ascii=False),
+                    latency_ms,
+                    replayed_from_snapshot,
+                    now,
+                ),
+            )
+            await db.commit()
+        return {
+            "run_id": run_id,
+            "seq": seq,
+            "node_id": node_id,
+            "call_kind": call_kind,
+            "target": target,
+            "request": request_payload,
+            "response": response_payload,
+            "latency_ms": latency_ms,
+            "replayed_from_snapshot": replayed_from_snapshot,
+            "created_at": now,
+        }
+
+    async def list_host_calls(self, run_id: str) -> list[dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                "SELECT * FROM host_call_logs WHERE run_id = ? ORDER BY seq ASC",
+                (run_id,),
+            )
+            rows = await cur.fetchall()
+            return [
+                {
+                    "run_id": r["run_id"],
+                    "seq": r["seq"],
+                    "node_id": r["node_id"],
+                    "call_kind": r["call_kind"],
+                    "target": r["target"],
+                    "request": json.loads(r["request_json"]),
+                    "response": json.loads(r["response_json"]),
+                    "latency_ms": r["latency_ms"],
+                    "replayed_from_snapshot": r["replayed_from_snapshot"],
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    async def save_replay_snapshot(
+        self,
+        *,
+        snapshot_id: str,
+        source_run_id: str,
+        label: str,
+        service_name: str,
+        incident_text: str,
+        calls: list[dict[str, Any]],
+        digest_sha256: str,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                INSERT INTO replay_snapshots (
+                    snapshot_id, source_run_id, label, service_name,
+                    incident_text, call_count, calls_json, digest_sha256, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot_id,
+                    source_run_id,
+                    label,
+                    service_name,
+                    incident_text,
+                    len(calls),
+                    json.dumps(calls, ensure_ascii=False),
+                    digest_sha256,
+                    now,
+                ),
+            )
+            await db.commit()
+        return {
+            "snapshot_id": snapshot_id,
+            "source_run_id": source_run_id,
+            "label": label,
+            "service_name": service_name,
+            "incident_text": incident_text,
+            "call_count": len(calls),
+            "digest_sha256": digest_sha256,
+            "created_at": now,
+        }
+
+    async def list_replay_snapshots(self, limit: int = 20) -> list[dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                "SELECT * FROM replay_snapshots ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            )
+            rows = await cur.fetchall()
+            return [
+                {
+                    "snapshot_id": r["snapshot_id"],
+                    "source_run_id": r["source_run_id"],
+                    "label": r["label"],
+                    "service_name": r["service_name"],
+                    "incident_text": r["incident_text"],
+                    "call_count": r["call_count"],
+                    "digest_sha256": r["digest_sha256"],
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    async def get_replay_snapshot(self, snapshot_id: str) -> dict[str, Any] | None:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                "SELECT * FROM replay_snapshots WHERE snapshot_id = ?",
+                (snapshot_id,),
+            )
+            r = await cur.fetchone()
+            if not r:
+                return None
+            return {
+                "snapshot_id": r["snapshot_id"],
+                "source_run_id": r["source_run_id"],
+                "label": r["label"],
+                "service_name": r["service_name"],
+                "incident_text": r["incident_text"],
+                "call_count": r["call_count"],
+                "calls": json.loads(r["calls_json"]),
+                "digest_sha256": r["digest_sha256"],
+                "created_at": r["created_at"],
             }
 
 
