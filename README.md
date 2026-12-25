@@ -1,15 +1,15 @@
 # RelayFlow
 
-**可恢复、可审批、可评测的 Python AI Agent 工作流编排工作台**（FastAPI + LangGraph 1.3 + FastMCP 4.x + AG-UI 1.0 + React 19 / React Flow）。
+**可恢复、可审批、可撤销、可评测的 Python AI Agent 工作流编排 IDE**（FastAPI + LangGraph 1.3 + FastMCP 4.x + AG-UI 1.0 + React 19 / React Flow）。
 
 ## 核心特性
 
-- **Durable Execution 与崩溃恢复**：基于 `LangGraph` 持久化 Checkpoint，高危写动作在 `approval_gate` 节点挂起（与 `mcp_execute_rollback` 写节点物理分离）；重启 FastAPI 后刷新页面可精确恢复至原审批节点，并通过幂等键防止重复点击引发二次写操作。
-- **Time-Travel 分叉重放**：点击画布上任意历史节点打开非阻塞 Trace 抽屉，覆盖规划 Prompt 或开启超时模拟后直接从该 Checkpoint 派生新分支对比轨迹。
-- **独立进程 FastMCP 安全边界**：`backend/mcp_server/server.py` 通过标准 MCP stdio 协议独立运行，按 `[read]` / `[write]` 风险分级，对受限核心资产（`prod-db-primary`、`billing-ledger`）、SQL 注入、路径穿越与未验证版本号执行硬拦截。
-- **AG-UI 1.0 标准事件流**：后端通过 `ag-ui-protocol` 推送 `RUN_*` / `STEP_*` / `TOOL_CALL_*` / `TEXT_MESSAGE_*` / `STATE_DELTA` 事件，支持 `Last-Event-ID` 断线补发（可选接入 Redis Streams）。
-- **20 题 A/B 消融评测看板**：一键对比 A 组（单轮直出 Baseline）与 B 组（RelayFlow：双路混合检索 RRF + 独立 MCP 护栏 + Gateway 超时降级），输出通过率、越权拦截率、低置信拒答率、P95 延迟与 Token 成本。
-- **零 Key 完整真跑**：默认 `DEMO_MODE=replay`（FastAPI / LangGraph Checkpoint / 独立 FastMCP / AG-UI SSE 100% 真实运行，仅模型输出确定性回放）；在 `.env` 填入任意 OpenAI-compatible Key 并设 `DEMO_MODE=live` 即可切换真实大模型。
+- **IDE 级工作流画布与可拖拽双栏 Console**：React Flow 节点内置结构化参数行、顶部斜纹运行推进条、悬浮 Action Bar（快捷 Trace / 分叉重跑）与独立 Alt 分支句柄；底部 Console 支持拖拽调高，三视角切换「节点步骤 / AG-UI 协议流 / Host-Call 录制账本」，右侧实时预览结构化 Output/Request JSON。
+- **三态 HITL 审批 + Dry-Run 预览 + TTL + 镜像 Undo**：`approval_gate`（零副作用纯中断）与 `mcp_execute_rollback`（写工具）物理分离；审批弹窗展示 `Before → After` 影响面与 TTL 倒计时，支持 **APPROVE / OVERRIDE（现场编辑 JSON 覆写参数）/ REJECT**；执行回滚后支持一键触发幂等 **镜像 Undo** 恢复原版本。
+- **独立进程 FastMCP 双向安全护栏**：`backend/mcp_server/server.py` 经标准 MCP stdio 独立运行——**C2S 侧**执行白名单、SQL 注入、路径穿越与版本号硬拦截；**S2C 侧**实时将日志与指标中的数据库密码、Bearer/API Token、邮箱与手机号脱敏为 `[REDACTED:*]`。
+- **Grounding 证据引用校验 + SHA-256 签名证据包**：`answer_verifier` 逐条校验诊断结论中的 `[KB-xxx]` 引用是否真实命中检索账本，未实证则标黄降级；工作台支持一键导出带 `SHA-256` 摘要的完整可审计 Evidence Bundle JSON。
+- **Host-Call 录制快照 + Time-Travel 分叉 Diff**：所有检索、MCP 与 LLM 副作用自动记录为 `host_call_logs`，可一键固化为确定性 **0-Token Replay 快照**；从任意 Checkpoint 分叉重跑后，可在画布与节点抽屉开启 **父子分叉 Diff**，直观查看 `Δ latency / Δ tokens / Output Changed`。
+- **20 题 A/B 消融评测看板 & 零 Key 完整真跑**：默认 `DEMO_MODE=replay` 零 API Key 即可跑通全部链路，填 `.env` 并设 `DEMO_MODE=live` 无缝切换真实大模型。
 
 ## 快速启动（30 秒本地体验）
 
@@ -31,10 +31,9 @@ pnpm dev
 
 打开浏览器访问 `http://localhost:5173`。
 
-> 可选进阶：若需启用 PostgreSQL (`pgvector`) 与 Redis Streams，在根目录执行 `docker compose up -d` 并参考 `.env.example` 配置 `.env`。
+## 推荐亲自验收的 4 个核心场景
 
-## 推荐亲自验收的 3 个核心场景
-
-1. **崩溃恢复 + 幂等审批**：在「工作流画布」选择「支付 504 超时（完整审批回滚）」运行 → 停在审批弹窗时直接关闭并重启 `uvicorn` → 刷新浏览器，验证任务自动恢复至审批弹窗 → 批准后观察受控回滚回执。
-2. **MCP 越权硬拦截**：切到「MCP 安全沙盒」，依次点击「越权拦截：访问受限核心主库」「注入拦截：SQL 注入参数」「写边界拦截：未经验证版本回滚」，核验独立 FastMCP 进程返回的 `POLICY_DENIED`。
-3. **20 题 A/B 消融评测**：切到「Eval 消融评测」，点击「一键运行 20 题 A/B 消融评测」，查看 Baseline 与 RelayFlow 的实时对照数据与断言证据。
+1. **三态审批 + Dry-Run + 镜像 Undo**：运行「支付回调 504 超时」→ 在审批弹窗核对 `Before → After` 预览与 TTL → 展开「现场覆写工具参数」体验 `OVERRIDE` 或直接批准 → 完成后点击顶部「镜像 Undo」撤销回滚并点击「证据包」下载 SHA-256 审计包。
+2. **Time-Travel 分叉 + 画布 Diff + 0-Token 快照**：悬停任意节点点击「分叉重跑」修改规划提示词 → 在新分叉上点击顶部「分叉 Diff」对比节点耗时/Token/输出变化 → 点击「存快照」后在左侧「快照」栏一键触发 `0-Tok 重放`。
+3. **FastMCP 双向护栏**：切到「MCP 双向护栏」，依次点击「S2C 实时脱敏」「红队越权」「红队注入」「镜像 Undo 演练」，查看 C2S 拦截计数与 S2C `[REDACTED:*]` 脱敏回执。
+4. **20 题 A/B 消融评测**：切到「Eval 消融评测」，一键对比 Baseline 与 RelayFlow 各项指标。
