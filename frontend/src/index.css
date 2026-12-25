@@ -2,25 +2,31 @@
 @import "@xyflow/react/dist/style.css";
 
 :root {
-  --bg: #f7f7f5;
+  --bg: #f6f7f9;
+  --canvas-bg: #f9fafb;
   --surface: #ffffff;
-  --surface-subtle: #f1f2f0;
-  --ink: #11161d;
-  --ink-secondary: #475262;
-  --muted: #697586;
-  --line: #dfe3e8;
-  --line-soft: #eceff3;
-  --accent: #2553eb;
-  --accent-hover: #1d44c7;
-  --accent-soft: #eef3ff;
-  --ok: #0f7b5f;
-  --ok-soft: #ecf8f3;
+  --surface-subtle: #f1f3f6;
+  --ink: #0f172a;
+  --ink-secondary: #475569;
+  --muted: #4b5563;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --line-soft: #eef2f6;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --accent-border: #bfdbfe;
+  --ok: #047857;
+  --ok-soft: #ecfdf5;
+  --ok-border: #a7f3d0;
   --warn: #b45309;
-  --warn-soft: #fef7ec;
-  --danger: #c22e2e;
+  --warn-soft: #fffbeb;
+  --warn-border: #fde68a;
+  --danger: #dc2626;
   --danger-soft: #fef2f2;
-  --sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --danger-border: #fecaca;
+  --sans: "Inter Variable", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
 * {
@@ -60,16 +66,39 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* Pulse dot for running AI node */
+@keyframes rf-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.25);
+  }
+}
+
+.rf-pulse-dot {
+  animation: rf-pulse 1.3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rf-pulse-dot {
+    animation: none;
+  }
+}
+
 /* Native modal dialog (Modern Web Guidance) */
 dialog.rf-modal {
+  margin: auto;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--surface);
   color: var(--ink);
-  max-width: min(560px, calc(100vw - 32px));
+  max-width: min(580px, calc(100vw - 32px));
   width: 100%;
-  box-shadow: 0 20px 50px rgba(17, 22, 29, 0.16);
+  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.06);
 }
 
 dialog.rf-modal:modal {
@@ -77,7 +106,7 @@ dialog.rf-modal:modal {
 }
 
 dialog.rf-modal::backdrop {
-  background: rgba(17, 22, 29, 0.42);
+  background: rgba(15, 23, 42, 0.46);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -85,15 +114,15 @@ dialog.rf-modal::backdrop {
 /* Non-modal top-layer inspector drawer via Popover API */
 dialog.rf-inspector[popover] {
   margin: 0;
-  inset: 56px 16px 16px auto;
-  width: min(440px, calc(100vw - 32px));
-  max-height: calc(100vh - 72px);
+  inset: 60px 16px 16px auto;
+  width: min(448px, calc(100vw - 32px));
+  max-height: calc(100vh - 76px);
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 16px 40px rgba(17, 22, 29, 0.12);
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.05);
   overflow: hidden;
 }
 
@@ -114,35 +143,25 @@ dialog.rf-inspector[popover]:is(:popover-open, .\:popover-open) {
   pointer-events: none;
 }
 
-.rf-toast[popover] {
-  position: static;
-  margin: 0;
+.rf-toast {
   pointer-events: auto;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
   color: var(--ink);
   padding: 10px 14px;
-  max-width: 360px;
-  box-shadow: 0 10px 28px rgba(17, 22, 29, 0.12);
-  transition: opacity 180ms ease-out, transform 180ms ease-out;
-  transition-behavior: allow-discrete;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rf-toast[popover] {
-    transition: none;
-  }
+  max-width: 380px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
 }
 
 /* Responsive semantic table with sticky headers & container-query stacking */
 .rf-table-wrap {
   overflow: auto;
   max-inline-size: 100%;
-  max-block-size: min(560px, 68vh);
+  max-block-size: min(560px, 65vh);
   container-type: inline-size;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--surface);
 }
 
@@ -161,14 +180,15 @@ dialog.rf-inspector[popover]:is(:popover-open, .\:popover-open) {
   color: var(--ink-secondary);
   text-align: left;
   font-weight: 600;
-  padding: 10px 12px;
+  font-size: 12px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
 .rf-table tbody th,
 .rf-table tbody td {
-  padding: 10px 12px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--line-soft);
   vertical-align: top;
   text-align: left;
@@ -191,10 +211,10 @@ dialog.rf-inspector[popover]:is(:popover-open, .\:popover-open) {
 
 .rf-table tbody tr:hover td,
 .rf-table tbody tr:hover th {
-  background: #fafbfc;
+  background: #f8fafc;
 }
 
-@container (width < 600px) {
+@container (width < 640px) {
   .rf-table,
   .rf-table thead,
   .rf-table tbody,
@@ -211,7 +231,7 @@ dialog.rf-inspector[popover]:is(:popover-open, .\:popover-open) {
   .rf-table tbody tr {
     margin: 10px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 10px;
     overflow: hidden;
   }
 
@@ -229,24 +249,32 @@ dialog.rf-inspector[popover]:is(:popover-open, .\:popover-open) {
   }
 }
 
-/* React Flow crisp engineering aesthetic */
+/* React Flow crisp controls */
 .react-flow__controls {
-  box-shadow: none !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06) !important;
   border: 1px solid var(--line) !important;
-  border-radius: 8px !important;
+  border-radius: 10px !important;
   overflow: hidden;
 }
 
 .react-flow__controls-button {
   background: var(--surface) !important;
   border-bottom: 1px solid var(--line-soft) !important;
+  color: var(--ink-secondary) !important;
+  width: 28px !important;
+  height: 28px !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--surface-subtle) !important;
   color: var(--ink) !important;
 }
 
 .react-flow__minimap {
   border: 1px solid var(--line) !important;
-  border-radius: 8px !important;
+  border-radius: 10px !important;
   background: var(--surface) !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06) !important;
 }
 
 .sr-only {
