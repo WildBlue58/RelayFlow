@@ -15,15 +15,23 @@ import {
 import {
   Activity,
   BarChart3,
+  Camera,
   CheckCircle2,
+  Download,
   GitBranch,
+  GitCompare,
   GitFork,
   History,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldAlert,
+  ShieldCheck,
   Terminal,
+  Undo2,
   X,
   Zap,
 } from 'lucide-react'
@@ -37,20 +45,29 @@ import { TracePopover } from './components/TracePopover'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Input, Textarea } from './components/ui/input'
-import { WorkflowNodeCard, type WorkflowNodeData } from './components/WorkflowNodeCard'
+import {
+  WorkflowNodeCard,
+  type NodeParamRow,
+  type WorkflowNodeData,
+} from './components/WorkflowNodeCard'
 import type {
   AGUIEnvelope,
   CheckpointItem,
   HealthInfo,
+  HostCallLogItem,
   NodeRuntimeStatus,
   NodeTraceEntry,
+  ReplaySnapshotItem,
+  RunDiffResult,
   RunRecord,
+  WorkflowNodeDef,
   WorkflowRecord,
 } from './types'
 
 const nodeTypes = { workflowNode: WorkflowNodeCard }
 
 type TabKey = 'canvas' | 'mcp' | 'eval'
+type SidebarHistoryTab = 'runs' | 'snapshots'
 
 interface DemoScenario {
   id: string
@@ -65,9 +82,10 @@ const SCENARIOS: DemoScenario[] = [
   {
     id: 'payment-504',
     label: '支付回调 504 超时（完整 HITL 审批回滚）',
-    tag: 'HITL + 恢复',
+    tag: 'HITL + Undo',
     service: 'payment-gateway',
-    incident: 'payment-gateway 升级 v2.15.0 后出现回调 504 超时激增，数据库连接池 100% 打满，请定位并安排受控回滚。',
+    incident:
+      'payment-gateway 升级 v2.15.0 后出现回调 504 超时激增，数据库连接池 100% 打满，请定位并安排受控回滚。',
     simulateTimeout: false,
   },
   {
@@ -112,6 +130,8 @@ function runStatusBadge(status: RunRecord['status']): {
       return { tone: 'ok', label: '已完成' }
     case 'failed':
       return { tone: 'danger', label: '失败' }
+    case 'cancelled':
+      return { tone: 'warn', label: '已过期/取消' }
     case 'running':
       return { tone: 'accent', label: '执行中' }
     default:
@@ -119,16 +139,107 @@ function runStatusBadge(status: RunRecord['status']): {
   }
 }
 
+function buildNodeParams(
+  node: WorkflowNodeDef,
+  trace?: NodeTraceEntry,
+  activeService?: string,
+): NodeParamRow[] {
+  const out = (trace?.output || {}) as Record<string, unknown>
+  if (node.id === 'hybrid_retriever') {
+    const conf = typeof out.max_confidence === 'number' ? out.max_confidence.toFixed(3) : 'min 0.28'
+    return [
+      { key: 'fusion', value: `BM25 + Vec · RRF(${String(node.config.rrf_k ?? 60)})` },
+      {
+        key: 'confidence',
+        value: conf,
+        tone: out.low_confidence ? 'warn' : typeof out.max_confidence === 'number' ? 'ok' : 'neutral',
+      },
+    ]
+  }
+  if (node.id === 'mcp_diagnostics') {
+    const red = ((out.redaction_report as Record<string, unknown> | undefined)?.total_redactions as number) || 0
+    return [
+      { key: 'tool', value: `${String(node.config.tool_name || 'query_service_metrics')} [read]` },
+      {
+        key: 'target',
+        value: String(out.service_name || activeService || 'whitelist'),
+        tone: out.status === 'POLICY_DENIED' ? 'danger' : 'accent',
+      },
+      ...(red > 0 ? [{ key: 's2c_guard', value: `REDACTED ${red} secrets`, tone: 'ok' as const }] : []),
+    ]
+  }
+  if (node.id === 'llm_planner') {
+    return [
+      {
+        key: 'model',
+        value: String(out.model_used || 'primary → fallback'),
+        tone: out.fallback_triggered ? 'warn' : 'accent',
+      },
+      {
+        key: 'proposal',
+        value: out.recommended_version ? `rollback → ${String(out.recommended_version)}` : 'advisory / abstain',
+        tone: out.recommended_version ? 'ok' : 'neutral',
+      },
+    ]
+  }
+  if (node.id === 'approval_gate') {
+    const dec = out.decision ? String(out.decision).toUpperCase() : 'TTL 300s · 3-state'
+    return [
+      { key: 'mode', value: 'APPROVE / OVERRIDE / REJECT' },
+      {
+        key: 'verdict',
+        value: dec,
+        tone: dec === 'APPROVE' || dec === 'OVERRIDE' ? 'ok' : dec === 'REJECT' ? 'warn' : 'neutral',
+      },
+    ]
+  }
+  if (node.id === 'mcp_execute_rollback') {
+    return [
+      { key: 'contract', value: 'ops.config.rollback.v1 [write]' },
+      {
+        key: 'result',
+        value: out.rolled_back_to
+          ? `→ ${String(out.rolled_back_to)} (Undoable)`
+          : out.status === 'POLICY_DENIED'
+            ? 'POLICY_DENIED'
+            : 'idempotent write',
+        tone: out.status === 'POLICY_DENIED' ? 'danger' : out.rolled_back_to ? 'ok' : 'neutral',
+      },
+    ]
+  }
+  const grounding = out.grounding_audit as { status?: string; verified_against_ledger?: string[] } | undefined
+  return [
+    {
+      key: 'grounding',
+      value: grounding?.status || 'ledger citation check',
+      tone: grounding?.status === 'DEMOTED_UNCITED' ? 'warn' : grounding ? 'ok' : 'neutral',
+    },
+    {
+      key: 'outcome',
+      value: String(out.outcome || 'evidence bundle'),
+      tone: out.outcome ? 'accent' : 'neutral',
+    },
+  ]
+}
+
 export default function App() {
   const [tab, setTab] = useState<TabKey>('canvas')
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [historyTab, setHistoryTab] = useState<SidebarHistoryTab>('runs')
+
   const [health, setHealth] = useState<HealthInfo | null>(null)
   const [workflow, setWorkflow] = useState<WorkflowRecord | null>(null)
   const [runs, setRuns] = useState<RunRecord[]>([])
+  const [snapshots, setSnapshots] = useState<ReplaySnapshotItem[]>([])
   const [activeRun, setActiveRun] = useState<RunRecord | null>(null)
   const [events, setEvents] = useState<AGUIEnvelope[]>([])
   const [checkpoints, setCheckpoints] = useState<CheckpointItem[]>([])
+  const [hostCalls, setHostCalls] = useState<HostCallLogItem[]>([])
   const [nodeTraces, setNodeTraces] = useState<Record<string, NodeTraceEntry>>({})
   const [nodeStatuses, setNodeStatuses] = useState<Record<string, NodeRuntimeStatus>>({})
+
+  const [diffEnabled, setDiffEnabled] = useState(false)
+  const [runDiff, setRunDiff] = useState<RunDiffResult | null>(null)
 
   const [scenarioId, setScenarioId] = useState(SCENARIOS[0].id)
   const [serviceName, setServiceName] = useState(SCENARIOS[0].service)
@@ -136,6 +247,7 @@ export default function App() {
   const [simulateTimeout, setSimulateTimeout] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [savingGraph, setSavingGraph] = useState(false)
+  const [undoing, setUndoing] = useState(false)
 
   const [approvalOpen, setApprovalOpen] = useState(false)
   const approvalOpenRef = useRef(false)
@@ -151,73 +263,37 @@ export default function App() {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
 
-  const notify = useCallback(
-    (message: string) => {
-      if (approvalOpenRef.current) return
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-      setToasts((prev) => [...prev.slice(-2), { id, message }])
-      const docWithNotify = document as Document & { ariaNotify?: (text: string) => void }
-      if (typeof docWithNotify.ariaNotify === 'function') {
-        docWithNotify.ariaNotify(message)
-      } else if (liveAnnounceRef.current) {
-        liveAnnounceRef.current.textContent = message
-      }
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id))
-      }, 4500)
-    },
-    [],
-  )
-
-  const syncGraphToFlow = useCallback(
-    (wf: WorkflowRecord, statuses: Record<string, NodeRuntimeStatus>, traces: Record<string, NodeTraceEntry>) => {
-      setNodes(
-        wf.graph.nodes.map((n) => ({
-          id: n.id,
-          type: 'workflowNode',
-          position: n.position,
-          data: {
-            label: n.label,
-            kind: n.kind,
-            description: String(n.config.description || ''),
-            runtimeStatus: statuses[n.id] || 'idle',
-            latencyMs: traces[n.id]?.latency_ms,
-            tokens: traces[n.id]?.tokens,
-            summary: traces[n.id]?.summary,
-          } satisfies WorkflowNodeData,
-        })),
-      )
-      setEdges(
-        wf.graph.edges.map((e) => {
-          const isRunning = statuses[e.source] === 'running' || statuses[e.target] === 'running'
-          const isPassed =
-            (statuses[e.source] === 'succeeded' || statuses[e.source] === 'warning') &&
-            statuses[e.target] &&
-            statuses[e.target] !== 'idle'
-          return {
-            id: e.id,
-            source: e.source,
-            target: e.target,
-            label: e.label || undefined,
-            animated: isRunning,
-            style: {
-              stroke: isRunning ? '#2563EB' : isPassed ? '#059669' : '#CBD5E1',
-              strokeWidth: isRunning || isPassed ? 2 : 1.5,
-            },
-            labelStyle: { fontSize: 12, fill: '#4B5563', fontWeight: 500 },
-            labelBgStyle: { fill: '#F9FAFB', fillOpacity: 0.9 },
-            labelBgPadding: [4, 2] as [number, number],
-          }
-        }),
-      )
-    },
-    [setNodes, setEdges],
-  )
+  const notify = useCallback((message: string) => {
+    if (approvalOpenRef.current) return
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    setToasts((prev) => [...prev.slice(-2), { id, message }])
+    const docWithNotify = document as Document & { ariaNotify?: (text: string) => void }
+    if (typeof docWithNotify.ariaNotify === 'function') {
+      docWithNotify.ariaNotify(message)
+    } else if (liveAnnounceRef.current) {
+      liveAnnounceRef.current.textContent = message
+    }
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id))
+    }, 4500)
+  }, [])
 
   const refreshRuns = useCallback(async () => {
     const list = await api.listRuns()
     setRuns(list)
     return list
+  }, [])
+
+  const refreshSnapshots = useCallback(async () => {
+    const list = await api.listSnapshots()
+    setSnapshots(list)
+    return list
+  }, [])
+
+  const loadRunArtifacts = useCallback(async (runId: string) => {
+    const [cps, hcs] = await Promise.all([api.listCheckpoints(runId), api.listHostCalls(runId)])
+    setCheckpoints(cps)
+    setHostCalls(hcs)
   }, [])
 
   const attachRunStream = useCallback(
@@ -226,6 +302,7 @@ export default function App() {
       setEvents([])
       setNodeStatuses({})
       setNodeTraces({})
+      setHostCalls([])
       let maxSeq = 0
 
       unsubRef.current = subscribeRunEvents(runId, 0, (env) => {
@@ -250,50 +327,54 @@ export default function App() {
             const latest = await api.getRun(runId)
             setActiveRun(latest)
             setApprovalOpen(true)
-            const cps = await api.listCheckpoints(runId)
-            setCheckpoints(cps)
+            await loadRunArtifacts(runId)
             await refreshRuns()
           })()
-        } else if (evType === 'RUN_FINISHED' || evType === 'RUN_ERROR') {
+        } else if (
+          evType === 'RUN_FINISHED' ||
+          evType === 'RUN_ERROR' ||
+          (evType === 'CUSTOM' && env.event.name === 'ACTION_UNDONE')
+        ) {
           void (async () => {
             const latest = await api.getRun(runId)
             setActiveRun(latest)
-            const cps = await api.listCheckpoints(runId)
-            setCheckpoints(cps)
+            await loadRunArtifacts(runId)
             await refreshRuns()
           })()
         }
       })
     },
-    [refreshRuns],
+    [loadRunArtifacts, refreshRuns],
   )
 
   const selectRun = useCallback(
     async (run: RunRecord) => {
       setActiveRun(run)
+      setDiffEnabled(false)
+      setRunDiff(null)
       attachRunStream(run.run_id)
-      const cps = await api.listCheckpoints(run.run_id)
-      setCheckpoints(cps)
+      await loadRunArtifacts(run.run_id)
       if (run.status === 'waiting_approval' && run.pending_approval) {
         setApprovalOpen(true)
       }
     },
-    [attachRunStream],
+    [attachRunStream, loadRunArtifacts],
   )
 
   useEffect(() => {
     void (async () => {
       try {
-        const [h, wfs, runList] = await Promise.all([
+        const [h, wfs, runList, snapList] = await Promise.all([
           api.health(),
           api.listWorkflows(),
           api.listRuns(),
+          api.listSnapshots(),
         ])
         setHealth(h)
         setRuns(runList)
+        setSnapshots(snapList)
         if (wfs.length > 0) {
           setWorkflow(wfs[0])
-          syncGraphToFlow(wfs[0], {}, {})
         }
         const waiting = runList.find((r) => r.status === 'waiting_approval')
         if (waiting) {
@@ -310,40 +391,95 @@ export default function App() {
     return () => {
       unsubRef.current?.()
     }
-  }, [syncGraphToFlow, selectRun, notify])
+  }, [selectRun, notify])
 
+  const handleQuickForkNode = useCallback(
+    (nodeId: string) => {
+      setSelectedNodeId(nodeId)
+    },
+    [],
+  )
+
+  // 将工作流定义、实时运行态、结构化参数与分叉 Diff 统一同步到 React Flow 画布
   useEffect(() => {
     if (!workflow) return
-    setNodes((nds) =>
-      nds.map((n) => ({
-        ...n,
-        data: {
-          ...(n.data as WorkflowNodeData),
-          runtimeStatus: nodeStatuses[n.id] || 'idle',
-          latencyMs: nodeTraces[n.id]?.latency_ms,
-          tokens: nodeTraces[n.id]?.tokens,
-          summary: nodeTraces[n.id]?.summary,
-        },
-      })),
-    )
-    setEdges((eds) =>
-      eds.map((e) => {
+    const canForkNow = Boolean(activeRun && checkpoints.length > 0)
+    setNodes((prevNodes) => {
+      const posMap = new Map(prevNodes.map((n) => [n.id, n.position]))
+      return workflow.graph.nodes.map((n) => {
+        const tr = nodeTraces[n.id]
+        const st = nodeStatuses[n.id] || 'idle'
+        return {
+          id: n.id,
+          type: 'workflowNode',
+          position: posMap.get(n.id) || n.position,
+          data: {
+            label: n.label,
+            kind: n.kind,
+            description: String(n.config.description || ''),
+            runtimeStatus: st,
+            latencyMs: tr?.latency_ms,
+            tokens: tr?.tokens,
+            summary: tr?.summary,
+            params: buildNodeParams(n, tr, activeRun?.service_name || serviceName),
+            diff: diffEnabled && runDiff ? runDiff.nodes[n.id] || null : null,
+            canFork: canForkNow,
+            hasErrorBranch: n.id === 'llm_planner' || n.id === 'approval_gate',
+            onInspectNode: (nid: string) => setSelectedNodeId(nid),
+            onQuickForkNode: handleQuickForkNode,
+          } satisfies WorkflowNodeData,
+        }
+      })
+    })
+
+    setEdges(
+      workflow.graph.edges.map((e) => {
         const isRunning = nodeStatuses[e.source] === 'running' || nodeStatuses[e.target] === 'running'
+        const isBlocked = nodeStatuses[e.source] === 'blocked' || nodeStatuses[e.target] === 'blocked'
         const isPassed =
           (nodeStatuses[e.source] === 'succeeded' || nodeStatuses[e.source] === 'warning') &&
-          nodeStatuses[e.target] &&
+          Boolean(nodeStatuses[e.target]) &&
           nodeStatuses[e.target] !== 'idle'
+        const isAltBranch =
+          (e.source === 'llm_planner' && e.target === 'answer_verifier') ||
+          (e.source === 'approval_gate' && e.target === 'answer_verifier')
         return {
-          ...e,
+          id: e.id,
+          source: e.source,
+          sourceHandle: isAltBranch ? 'alt' : undefined,
+          target: e.target,
+          label: e.label || undefined,
           animated: isRunning,
           style: {
-            stroke: isRunning ? '#2563EB' : isPassed ? '#059669' : '#CBD5E1',
-            strokeWidth: isRunning || isPassed ? 2 : 1.5,
+            stroke: isRunning
+              ? '#2563EB'
+              : isBlocked
+                ? '#DC2626'
+                : isPassed
+                  ? '#059669'
+                  : '#CBD5E1',
+            strokeWidth: isRunning || isPassed ? 2.2 : 1.5,
+            strokeDasharray: isAltBranch && !isPassed ? '5 4' : undefined,
           },
+          labelStyle: { fontSize: 11.5, fill: '#4B5563', fontWeight: 500 },
+          labelBgStyle: { fill: '#F9FAFB', fillOpacity: 0.92 },
+          labelBgPadding: [4, 2] as [number, number],
         }
       }),
     )
-  }, [nodeStatuses, nodeTraces, workflow, setNodes, setEdges])
+  }, [
+    workflow,
+    nodeStatuses,
+    nodeTraces,
+    activeRun,
+    checkpoints.length,
+    serviceName,
+    diffEnabled,
+    runDiff,
+    handleQuickForkNode,
+    setNodes,
+    setEdges,
+  ])
 
   const onConnect = useCallback(
     (connection: Connection) => {
@@ -412,10 +548,11 @@ export default function App() {
   }
 
   const handleApproveSubmit = async (payload: {
-    decision: 'approve' | 'reject'
+    decision: 'approve' | 'override' | 'reject'
     idempotency_key: string
     comment: string
     override_target_version?: string
+    override_arguments?: Record<string, unknown>
   }) => {
     if (!activeRun) return
     setApproving(true)
@@ -426,12 +563,92 @@ export default function App() {
       notify(
         res.status === 'idempotent_duplicate'
           ? res.message || '命中审批幂等键，已忽略重复提交'
-          : `审批已提交（${payload.decision}），工作流正从 Checkpoint 断点恢复`,
+          : `审批已提交（${payload.decision.toUpperCase()}），工作流正从 Checkpoint 断点恢复`,
       )
     } catch (err) {
       notify(`审批提交失败：${(err as Error).message}`)
     } finally {
       setApproving(false)
+    }
+  }
+
+  const handleUndo = async () => {
+    if (!activeRun) return
+    setUndoing(true)
+    try {
+      const res = await api.undoRun(activeRun.run_id, {
+        idempotency_key: `undo-${activeRun.run_id}`,
+        comment: '工作台人工触发镜像 Undo',
+      })
+      setActiveRun(res.run)
+      await loadRunArtifacts(activeRun.run_id)
+      await refreshRuns()
+      notify(`镜像 Undo 已执行：服务已恢复至 ${String(res.undo_result.restored_to || '原版本')}`)
+    } catch (err) {
+      notify(`镜像 Undo 失败：${(err as Error).message}`)
+    } finally {
+      setUndoing(false)
+    }
+  }
+
+  const handleCreateSnapshot = async () => {
+    if (!activeRun) return
+    try {
+      const snap = await api.createSnapshot(
+        activeRun.run_id,
+        `${activeRun.service_name} · ${activeRun.run_id}`,
+      )
+      await refreshSnapshots()
+      setHistoryTab('snapshots')
+      notify(`已固化确定性 Replay 快照 ${snap.snapshot_id}（含 ${snap.call_count} 条 Host-Call）`)
+    } catch (err) {
+      notify(`创建快照失败：${(err as Error).message}`)
+    }
+  }
+
+  const handleReplaySnapshot = async (snapshotId: string) => {
+    try {
+      const run = await api.replaySnapshot(snapshotId)
+      await refreshRuns()
+      await selectRun(run)
+      notify(`已从快照 ${snapshotId} 启动零 Token 字节级 Replay：${run.run_id}`)
+    } catch (err) {
+      notify(`快照回放失败：${(err as Error).message}`)
+    }
+  }
+
+  const handleExportEvidence = async () => {
+    if (!activeRun) return
+    try {
+      const bundle = await api.getEvidenceBundle(activeRun.run_id)
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `relayflow-evidence-${activeRun.run_id}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      notify(`已导出签名证据包（SHA-256: ${bundle.integrity.digest_sha256.slice(0, 12)}...）`)
+    } catch (err) {
+      notify(`导出证据包失败：${(err as Error).message}`)
+    }
+  }
+
+  const handleToggleDiff = async () => {
+    if (!activeRun?.parent_run_id) return
+    if (diffEnabled) {
+      setDiffEnabled(false)
+      return
+    }
+    try {
+      const diff = await api.diffRuns(activeRun.run_id, activeRun.parent_run_id)
+      setRunDiff(diff)
+      setDiffEnabled(true)
+      notify(
+        `分叉 Diff 已开启：对比父运行 ${diff.base_run_id}，变更节点 ${diff.changed_nodes} 个`,
+      )
+    } catch (err) {
+      notify(`加载分叉 Diff 失败：${(err as Error).message}`)
     }
   }
 
@@ -445,7 +662,7 @@ export default function App() {
     const forked = await api.forkRun(activeRun.run_id, payload)
     await refreshRuns()
     await selectRun(forked)
-    notify(`Time-Travel 分叉已创建：${forked.run_id}（源节点 ${payload.node_id}）`)
+    notify(`Time-Travel 分叉已创建：${forked.run_id}（可点击顶部「分叉 Diff」对比父分支）`)
   }
 
   const selectedNodeLabel = useMemo(() => {
@@ -458,12 +675,28 @@ export default function App() {
     [nodeStatuses],
   )
 
+  const finalReport = activeRun?.result?.final_report
+  const canUndo = Boolean(activeRun?.status === 'succeeded' && finalReport?.reversible)
+  const groundingStatus = finalReport?.grounding_audit?.status
+
   return (
     <div className="h-full flex flex-col bg-[var(--bg)]">
-      {/* Top 52px Precision Header */}
+      {/* Top 52px Precision Command Header */}
       <header className="h-[52px] px-4 flex items-center justify-between gap-4 shrink-0 bg-[var(--surface)] border-b border-[var(--line)]">
-        <div className="flex items-center gap-5 min-w-0">
-          <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {tab === 'canvas' && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                onClick={() => setSidebarOpen((v) => !v)}
+                aria-label={sidebarOpen ? '收起左侧控制栏' : '展开左侧控制栏'}
+                title={sidebarOpen ? '收起左侧控制栏（放大画布）' : '展开左侧控制栏'}
+              >
+                {sidebarOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+              </Button>
+            )}
             <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-[var(--ink)] text-white">
               <GitBranch size={15} strokeWidth={2} />
             </div>
@@ -475,11 +708,14 @@ export default function App() {
             )}
           </div>
 
-          <nav aria-label="主视图切换" className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--line)]">
+          <nav
+            aria-label="主视图切换"
+            className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--line)]"
+          >
             {(
               [
-                { key: 'canvas', label: '工作流编排', Icon: Activity },
-                { key: 'mcp', label: 'MCP 安全沙盒', Icon: Terminal },
+                { key: 'canvas', label: '工作流画布 IDE', Icon: Activity },
+                { key: 'mcp', label: 'MCP 双向护栏', Icon: Terminal },
                 { key: 'eval', label: 'Eval 消融评测', Icon: BarChart3 },
               ] as const
             ).map(({ key, label, Icon }) => {
@@ -534,190 +770,303 @@ export default function App() {
       <main className="flex-1 min-h-0 overflow-auto">
         {tab === 'canvas' && (
           <div className="h-full flex flex-col lg:flex-row min-h-[620px]">
-            {/* Left Fixed 312px Workbench Control Sidebar */}
-            <aside className="w-full lg:w-[316px] shrink-0 bg-[var(--surface-subtle)] border-b lg:border-b-0 lg:border-r border-[var(--line)] flex flex-col min-h-0">
-              <div className="p-4 space-y-3.5 border-b border-[var(--line)] bg-[var(--surface)]">
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold text-[var(--ink)]">发起排障任务</span>
-                  <Badge tone="accent" className="mono">
-                    AG-UI SSE
-                  </Badge>
+            {/* Collapsible Compact 288px Workbench Sidebar */}
+            {sidebarOpen && (
+              <aside className="w-full lg:w-[292px] shrink-0 bg-[var(--surface-subtle)] border-b lg:border-b-0 lg:border-r border-[var(--line)] flex flex-col min-h-0">
+                <div className="p-3.5 space-y-3 border-b border-[var(--line)] bg-[var(--surface)]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12.5px] font-semibold text-[var(--ink)]">发起排障任务</span>
+                    <Badge tone="accent" className="mono text-[11px]">
+                      AG-UI 1.0
+                    </Badge>
+                  </div>
+
+                  <label className="block">
+                    <span className="text-[11.5px] font-medium block mb-1 text-[var(--muted)]">
+                      预置演练场景
+                    </span>
+                    <select
+                      value={scenarioId}
+                      onChange={(e) => handleScenarioChange(e.target.value)}
+                      className="w-full h-[32px] px-2.5 rounded-lg border border-[var(--line)] bg-[var(--bg)] text-[12px] text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    >
+                      {SCENARIOS.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          [{sc.tag}] {sc.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="text-[11.5px] font-medium block mb-1 text-[var(--muted)]">
+                      目标微服务
+                    </span>
+                    <Input
+                      value={serviceName}
+                      onChange={(e) => setServiceName(e.target.value)}
+                      className="mono text-[12px] h-[32px] bg-[var(--bg)]"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="text-[11.5px] font-medium block mb-1 text-[var(--muted)]">
+                      故障工单描述
+                    </span>
+                    <Textarea
+                      rows={2}
+                      value={incidentText}
+                      onChange={(e) => setIncidentText(e.target.value)}
+                      className="text-[12px] bg-[var(--bg)]"
+                    />
+                  </label>
+
+                  <label className="flex items-center gap-2 text-[11.5px] text-[var(--ink-secondary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={simulateTimeout}
+                      onChange={(e) => setSimulateTimeout(e.target.checked)}
+                    />
+                    <span>模拟主模型超时（验证 Gateway 降级）</span>
+                  </label>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      className="flex-1 h-[34px]"
+                      disabled={launching}
+                      onClick={() => void handleLaunchRun()}
+                    >
+                      <Play size={13.5} />
+                      {launching ? '启动中...' : '运行工作流'}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="icon"
+                      disabled={savingGraph}
+                      onClick={() => void handleSaveGraph()}
+                      title="保存当前画布布局为不可变新版本"
+                      aria-label="保存工作流版本"
+                    >
+                      <Save size={14} />
+                    </Button>
+                  </div>
                 </div>
 
-                <label className="block">
-                  <span className="text-[12px] font-medium block mb-1 text-[var(--muted)]">
-                    预置演练场景
-                  </span>
-                  <select
-                    value={scenarioId}
-                    onChange={(e) => handleScenarioChange(e.target.value)}
-                    className="w-full h-[34px] px-2.5 rounded-lg border border-[var(--line)] bg-[var(--bg)] text-[12.5px] text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                  >
-                    {SCENARIOS.map((sc) => (
-                      <option key={sc.id} value={sc.id}>
-                        [{sc.tag}] {sc.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="text-[12px] font-medium block mb-1 text-[var(--muted)]">
-                    目标微服务
-                  </span>
-                  <Input
-                    value={serviceName}
-                    onChange={(e) => setServiceName(e.target.value)}
-                    className="mono text-[12.5px] bg-[var(--bg)]"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="text-[12px] font-medium block mb-1 text-[var(--muted)]">
-                    故障工单描述
-                  </span>
-                  <Textarea
-                    rows={3}
-                    value={incidentText}
-                    onChange={(e) => setIncidentText(e.target.value)}
-                    className="text-[12.5px] bg-[var(--bg)]"
-                  />
-                </label>
-
-                <label className="flex items-center gap-2 text-[12px] text-[var(--ink-secondary)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={simulateTimeout}
-                    onChange={(e) => setSimulateTimeout(e.target.checked)}
-                  />
-                  <span>模拟主模型超时（演示 Gateway 降级）</span>
-                </label>
-
-                <div className="flex items-center gap-2 pt-0.5">
-                  <Button
-                    variant="primary"
-                    className="flex-1"
-                    disabled={launching}
-                    onClick={() => void handleLaunchRun()}
-                  >
-                    <Play size={14} />
-                    {launching ? '启动中...' : '运行工作流'}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="icon"
-                    disabled={savingGraph}
-                    onClick={() => void handleSaveGraph()}
-                    title="保存当前画布布局为不可变新版本"
-                    aria-label="保存工作流版本"
-                  >
-                    <Save size={15} />
-                  </Button>
-                </div>
-              </div>
-
-              {/* Run History & Checkpoint Lineage */}
-              <div className="p-4 flex-1 min-h-0 overflow-y-auto space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-semibold inline-flex items-center gap-1.5 text-[var(--ink-secondary)]">
-                    <History size={13} />
-                    运行谱系与断点恢复（{runs.length}）
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-1.5"
-                    onClick={() => void refreshRuns()}
-                    aria-label="刷新运行历史"
-                  >
-                    <RefreshCw size={12.5} />
-                  </Button>
-                </div>
-
-                <div className="space-y-2">
-                  {runs.map((r) => {
-                    const st = runStatusBadge(r.status)
-                    const active = activeRun?.run_id === r.run_id
-                    return (
+                {/* Runs & Chidori Replay Snapshots Switcher */}
+                <div className="p-3.5 flex-1 min-h-0 flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--surface)] border border-[var(--line)]">
                       <button
-                        key={r.run_id}
                         type="button"
-                        onClick={() => void selectRun(r)}
-                        className={`w-full text-left p-3 rounded-xl cursor-pointer transition-colors border ${
-                          active
-                            ? 'bg-[var(--surface)] border-[var(--accent)] ring-2 ring-[var(--accent-soft)]'
-                            : 'bg-[var(--surface)] border-[var(--line)] hover:border-[var(--line-strong)]'
+                        onClick={() => setHistoryTab('runs')}
+                        className={`px-2 py-1 rounded-md text-[11.5px] font-medium border-0 cursor-pointer inline-flex items-center gap-1 ${
+                          historyTab === 'runs'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'bg-transparent text-[var(--muted)]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="mono text-[12px] font-semibold text-[var(--ink)]">
-                            {r.run_id}
-                          </span>
-                          <Badge tone={st.tone}>{st.label}</Badge>
-                        </div>
-                        <div className="text-[12px] mt-1.5 truncate text-[var(--ink-secondary)]">
-                          <span className="mono font-medium text-[var(--ink)]">{r.service_name}</span> · {r.incident_text}
-                        </div>
-                        <div className="flex items-center justify-between mt-1.5 text-[12px] mono text-[var(--muted)]">
-                          <span className="inline-flex items-center gap-1">
-                            {r.parent_run_id ? (
-                              <>
-                                <GitFork size={11} className="text-[var(--accent)]" />
-                                Fork ⇐ {r.parent_run_id}
-                              </>
-                            ) : (
-                              `workflow v${r.workflow_version}`
-                            )}
-                          </span>
-                          <span>{r.total_tokens} tok</span>
-                        </div>
+                        <History size={12} />
+                        谱系 ({runs.length})
                       </button>
-                    )
-                  })}
-                  {runs.length === 0 && (
-                    <div className="text-[12px] p-3.5 rounded-xl bg-[var(--surface)] text-[var(--muted)] border border-dashed border-[var(--line-strong)] leading-relaxed">
-                      暂无运行记录。选择上方预置演练场景并点击「运行工作流」即可实时观察节点流转与 Checkpoint 落盘。
+                      <button
+                        type="button"
+                        onClick={() => setHistoryTab('snapshots')}
+                        className={`px-2 py-1 rounded-md text-[11.5px] font-medium border-0 cursor-pointer inline-flex items-center gap-1 ${
+                          historyTab === 'snapshots'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'bg-transparent text-[var(--muted)]'
+                        }`}
+                      >
+                        <Camera size={12} />
+                        快照 ({snapshots.length})
+                      </button>
                     </div>
-                  )}
-                </div>
-              </div>
-            </aside>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-1.5"
+                      onClick={() => {
+                        void refreshRuns()
+                        void refreshSnapshots()
+                      }}
+                      aria-label="刷新记录"
+                    >
+                      <RefreshCw size={12} />
+                    </Button>
+                  </div>
 
-            {/* Right Primary Canvas Stage + Bottom AG-UI Protocol Dock */}
+                  <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
+                    {historyTab === 'runs' ? (
+                      runs.length === 0 ? (
+                        <div className="text-[12px] p-3 rounded-xl bg-[var(--surface)] text-[var(--muted)] border border-dashed border-[var(--line-strong)] leading-relaxed">
+                          暂无运行记录。点击上方「运行工作流」即可实时观察节点流转与 Checkpoint 落盘。
+                        </div>
+                      ) : (
+                        runs.map((r) => {
+                          const st = runStatusBadge(r.status)
+                          const active = activeRun?.run_id === r.run_id
+                          return (
+                            <button
+                              key={r.run_id}
+                              type="button"
+                              onClick={() => void selectRun(r)}
+                              className={`w-full text-left p-2.5 rounded-xl cursor-pointer transition-colors border ${
+                                active
+                                  ? 'bg-[var(--surface)] border-[var(--accent)] ring-2 ring-[var(--accent-soft)]'
+                                  : 'bg-[var(--surface)] border-[var(--line)] hover:border-[var(--line-strong)]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="mono text-[11.5px] font-semibold text-[var(--ink)]">
+                                  {r.run_id}
+                                </span>
+                                <Badge tone={st.tone}>{st.label}</Badge>
+                              </div>
+                              <div className="text-[11.5px] mt-1 truncate text-[var(--ink-secondary)]">
+                                <span className="mono font-medium text-[var(--ink)]">{r.service_name}</span> ·{' '}
+                                {r.incident_text}
+                              </div>
+                              <div className="flex items-center justify-between mt-1 text-[11px] mono text-[var(--muted)]">
+                                <span className="inline-flex items-center gap-1 truncate">
+                                  {r.parent_run_id ? (
+                                    <>
+                                      <GitFork size={10.5} className="text-[var(--accent)] shrink-0" />
+                                      ⇐ {r.parent_run_id}
+                                    </>
+                                  ) : (
+                                    `workflow v${r.workflow_version}`
+                                  )}
+                                </span>
+                                <span className="shrink-0">{r.total_tokens} tok</span>
+                              </div>
+                            </button>
+                          )
+                        })
+                      )
+                    ) : snapshots.length === 0 ? (
+                      <div className="text-[12px] p-3 rounded-xl bg-[var(--surface)] text-[var(--muted)] border border-dashed border-[var(--line-strong)] leading-relaxed">
+                        暂无 Host-Call 录制快照。运行完成后点击画布顶部「存快照」，即可一键执行零 Token 字节级 Replay。
+                      </div>
+                    ) : (
+                      snapshots.map((sn) => (
+                        <div
+                          key={sn.snapshot_id}
+                          className="p-2.5 rounded-xl bg-[var(--surface)] border border-[var(--line)] space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="mono text-[11.5px] font-semibold text-[var(--ink)] truncate">
+                              {sn.snapshot_id}
+                            </span>
+                            <Badge tone="ok" className="mono text-[10.5px]">
+                              {sn.call_count} calls
+                            </Badge>
+                          </div>
+                          <div className="text-[11.5px] text-[var(--ink-secondary)] truncate">
+                            {sn.label}
+                          </div>
+                          <div className="flex items-center justify-between pt-1">
+                            <span className="mono text-[10.5px] text-[var(--muted)]">
+                              sha:{sn.digest_sha256.slice(0, 8)}
+                            </span>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="h-6 px-2 text-[11px]"
+                              onClick={() => void handleReplaySnapshot(sn.snapshot_id)}
+                            >
+                              <RotateCcw size={11} />
+                              0-Tok 重放
+                            </Button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </aside>
+            )}
+
+            {/* Right Primary Canvas Stage + Resizable Dual-Pane IDE Console */}
             <section className="flex-1 min-w-0 flex flex-col min-h-0 relative bg-[var(--canvas-bg)]">
-              {/* Floating Run Status Pill */}
+              {/* Floating IDE Run Command Pill */}
               {activeRun && (
                 <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)]">
-                  <div className="px-3.5 py-2 rounded-full bg-[var(--surface)] border border-[var(--line)] shadow-[0_6px_20px_rgba(15,23,42,0.08)] flex flex-wrap items-center gap-2.5 text-[12px]">
+                  <div className="px-3 py-1.5 rounded-xl bg-[var(--surface)]/95 backdrop-blur-sm border border-[var(--line)] shadow-[0_8px_24px_rgba(15,23,42,0.08)] flex flex-wrap items-center gap-2 text-[12px]">
                     <span className="mono font-semibold text-[var(--ink)]">{activeRun.run_id}</span>
                     <Badge tone={runStatusBadge(activeRun.status).tone}>
                       {runStatusBadge(activeRun.status).label}
                     </Badge>
-                    <span className="mono text-[var(--muted)]">
-                      节点 {completedNodesCount}/{nodes.length || 6} · CP {checkpoints.length} · {activeRun.total_tokens} tok
+                    <span className="mono text-[11.5px] text-[var(--muted)]">
+                      {completedNodesCount}/{nodes.length || 6}步 · CP {checkpoints.length} · {activeRun.total_tokens} tok
                     </span>
+
                     {activeRun.fallback_triggered && (
                       <Badge tone="warn">
-                        <Zap size={11} /> 网关降级
+                        <Zap size={11} /> 降级
                       </Badge>
                     )}
+
+                    {groundingStatus && (
+                      <Badge tone={groundingStatus === 'DEMOTED_UNCITED' ? 'warn' : 'ok'} className="mono">
+                        <ShieldCheck size={11} /> {groundingStatus}
+                      </Badge>
+                    )}
+
                     {activeRun.status === 'waiting_approval' && activeRun.pending_approval && (
                       <Button variant="warning" size="sm" onClick={() => setApprovalOpen(true)}>
                         <ShieldAlert size={13} />
                         立即审批签核
                       </Button>
                     )}
-                    {activeRun.status === 'succeeded' && activeRun.result?.final_report && (
+
+                    {canUndo && (
+                      <Button
+                        variant="dangerOutline"
+                        size="sm"
+                        disabled={undoing}
+                        onClick={() => void handleUndo()}
+                      >
+                        <Undo2 size={13} />
+                        {undoing ? '撤销中...' : '镜像 Undo'}
+                      </Button>
+                    )}
+
+                    {activeRun.parent_run_id && (
+                      <Button
+                        variant={diffEnabled ? 'primary' : 'secondary'}
+                        size="sm"
+                        onClick={() => void handleToggleDiff()}
+                      >
+                        <GitCompare size={13} />
+                        {diffEnabled ? '关闭 Diff' : '分叉 Diff'}
+                      </Button>
+                    )}
+
+                    {hostCalls.length > 0 && (
+                      <Button variant="secondary" size="sm" onClick={() => void handleCreateSnapshot()}>
+                        <Camera size={13} />
+                        存快照
+                      </Button>
+                    )}
+
+                    <Button variant="ghost" size="sm" onClick={() => void handleExportEvidence()}>
+                      <Download size={13} />
+                      证据包
+                    </Button>
+
+                    {activeRun.status === 'succeeded' && finalReport?.outcome && (
                       <Badge tone="ok" className="mono">
                         <CheckCircle2 size={11} />
-                        {String(activeRun.result.final_report.outcome || 'DONE')}
+                        {String(finalReport.outcome)}
                       </Badge>
                     )}
                   </div>
                 </div>
               )}
 
-              <div className="flex-1 min-h-[420px]">
+              <div className="flex-1 min-h-[380px]">
                 <ReactFlow
                   nodes={nodes}
                   edges={edges}
@@ -727,10 +1076,10 @@ export default function App() {
                   onConnect={onConnect}
                   onNodeClick={(_, node) => setSelectedNodeId(node.id)}
                   fitView
-                  fitViewOptions={{ padding: 0.2 }}
+                  fitViewOptions={{ padding: 0.22 }}
                   proOptions={{ hideAttribution: true }}
                 >
-                  <Background variant={BackgroundVariant.Dots} gap={22} size={1.1} color="#CBD5E1" />
+                  <Background variant={BackgroundVariant.Dots} gap={20} size={1.1} color="#CBD5E1" />
                   <Controls />
                   <MiniMap pannable zoomable nodeColor="#CBD5E1" maskColor="rgba(246, 247, 249, 0.72)" />
                 </ReactFlow>
@@ -738,6 +1087,8 @@ export default function App() {
 
               <EventTimelineDock
                 events={events}
+                traces={nodeTraces}
+                hostCalls={hostCalls}
                 activeRunId={activeRun?.run_id || null}
                 onSelectNode={(nid) => setSelectedNodeId(nid)}
               />
@@ -751,7 +1102,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Native <dialog> HITL Approval Modal */}
+      {/* Native <dialog> 3-State HITL Approval Modal */}
       <ApprovalDialog
         open={approvalOpen}
         approval={activeRun?.pending_approval || null}
@@ -760,12 +1111,15 @@ export default function App() {
         onSubmit={handleApproveSubmit}
       />
 
-      {/* Non-modal <dialog popover="manual"> Node Trace & Time-Travel Inspector */}
+      {/* Non-modal <dialog popover="manual"> Node Trace, Grounding & Fork Diff Inspector */}
       <TracePopover
         open={selectedNodeId !== null}
         nodeId={selectedNodeId}
         nodeLabel={selectedNodeLabel}
         trace={selectedNodeId ? nodeTraces[selectedNodeId] || null : null}
+        nodeDiff={
+          selectedNodeId && diffEnabled && runDiff ? runDiff.nodes[selectedNodeId] || null : null
+        }
         events={events}
         checkpoints={checkpoints}
         canFork={Boolean(activeRun && checkpoints.length > 0)}

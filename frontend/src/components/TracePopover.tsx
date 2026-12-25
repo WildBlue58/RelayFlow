@@ -1,6 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { GitFork, History, Terminal, X } from 'lucide-react'
-import type { AGUIEnvelope, CheckpointItem, NodeTraceEntry } from '../types'
+import { GitCompare, GitFork, History, ShieldCheck, Terminal, X } from 'lucide-react'
+import type {
+  AGUIEnvelope,
+  CheckpointItem,
+  GroundingAudit,
+  NodeDiffEntry,
+  NodeTraceEntry,
+} from '../types'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -10,6 +16,7 @@ interface TracePopoverProps {
   nodeId: string | null
   nodeLabel: string
   trace: NodeTraceEntry | null
+  nodeDiff: NodeDiffEntry | null
   events: AGUIEnvelope[]
   checkpoints: CheckpointItem[]
   canFork: boolean
@@ -27,6 +34,7 @@ export function TracePopover({
   nodeId,
   nodeLabel,
   trace,
+  nodeDiff,
   events,
   checkpoints,
   canFork,
@@ -40,7 +48,9 @@ export function TracePopover({
   const [forking, setForking] = useState(false)
 
   useEffect(() => {
-    const el = ref.current as (HTMLDialogElement & { showPopover?: () => void; hidePopover?: () => void }) | null
+    const el = ref.current as
+      | (HTMLDialogElement & { showPopover?: () => void; hidePopover?: () => void })
+      | null
     if (!el) return
     if (open && nodeId) {
       try {
@@ -60,6 +70,7 @@ export function TracePopover({
   const nodeEvents = events.filter((e) => e.nodeId === nodeId)
   const matchedCheckpoint =
     checkpoints.find((c) => c.last_node === nodeId) || checkpoints[0] || null
+  const grounding = (trace?.output?.grounding_audit as GroundingAudit | undefined) || null
 
   const handleFork = async () => {
     if (!matchedCheckpoint || !nodeId) return
@@ -99,6 +110,41 @@ export function TracePopover({
       </div>
 
       <div className="p-4 overflow-y-auto space-y-5 flex-1 text-[13px]">
+        {/* Fork Diff 对比区（借鉴 Sim diff-controls） */}
+        {nodeDiff && (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-secondary)]">
+                <GitCompare size={13} className="text-[var(--warn)]" />
+                父子分叉节点 Diff
+              </span>
+              <Badge tone={nodeDiff.output_changed ? 'warn' : 'ok'} className="mono">
+                {nodeDiff.output_changed ? '输出已变化' : '输出一致'}
+              </Badge>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[11.5px] mono">
+              <div className="p-2.5 rounded-lg border border-[var(--line)] bg-[var(--bg)]">
+                <div className="text-[var(--muted)]">父 Run · {nodeDiff.base_status}</div>
+                <div className="mt-1 font-semibold">
+                  {nodeDiff.base_latency_ms}ms · {nodeDiff.base_tokens} tok
+                </div>
+                <p className="m-0 mt-1 text-[var(--ink-secondary)] font-sans leading-snug">
+                  {nodeDiff.base_summary || '未执行'}
+                </p>
+              </div>
+              <div className="p-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)]">
+                <div className="text-[var(--accent)]">当前分叉 · {nodeDiff.target_status}</div>
+                <div className="mt-1 font-semibold text-[var(--ink)]">
+                  {nodeDiff.target_latency_ms}ms · {nodeDiff.target_tokens} tok
+                </div>
+                <p className="m-0 mt-1 text-[var(--ink)] font-sans leading-snug">
+                  {nodeDiff.target_summary || '未执行'}
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
+
         <section className="space-y-2.5">
           <div className="text-[12px] font-semibold text-[var(--ink-secondary)]">执行结果摘要</div>
           {trace ? (
@@ -108,23 +154,43 @@ export function TracePopover({
               </div>
               <div className="grid grid-cols-3 gap-2 text-[12px] mono">
                 <div className="p-2.5 rounded-lg border border-[var(--line-soft)] bg-[var(--surface)]">
-                  <div className="text-[12px] text-[var(--muted)]">状态</div>
+                  <div className="text-[11px] text-[var(--muted)]">状态</div>
                   <div className="font-semibold mt-0.5">{trace.status}</div>
                 </div>
                 <div className="p-2.5 rounded-lg border border-[var(--line-soft)] bg-[var(--surface)]">
-                  <div className="text-[12px] text-[var(--muted)]">耗时</div>
+                  <div className="text-[11px] text-[var(--muted)]">耗时</div>
                   <div className="font-semibold mt-0.5">{trace.latency_ms} ms</div>
                 </div>
                 <div className="p-2.5 rounded-lg border border-[var(--line-soft)] bg-[var(--surface)]">
-                  <div className="text-[12px] text-[var(--muted)]">Tokens</div>
+                  <div className="text-[11px] text-[var(--muted)]">Tokens</div>
                   <div className="font-semibold mt-0.5">{trace.tokens}</div>
                 </div>
               </div>
-              <details>
+
+              {grounding && (
+                <div className="p-3 rounded-xl border border-[var(--ok-border)] bg-[var(--ok-soft)] space-y-1.5 text-[12px]">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ok)]">
+                      <ShieldCheck size={13.5} />
+                      Grounding 证据引用核验
+                    </span>
+                    <Badge tone={grounding.status === 'DEMOTED_UNCITED' ? 'warn' : 'ok'} className="mono">
+                      {grounding.status}
+                    </Badge>
+                  </div>
+                  <div className="mono text-[11.5px] text-[var(--ink-secondary)]">
+                    账本实证：{grounding.verified_against_ledger.join(', ') || '无'} · 未实证：
+                    {grounding.uncited_or_hallucinated.join(', ') || '0'} · S2C脱敏：
+                    {grounding.s2c_redactions_applied ?? 0}处
+                  </div>
+                </div>
+              )}
+
+              <details open>
                 <summary className="cursor-pointer text-[12px] font-medium text-[var(--accent)]">
-                  展开节点结构化输出 JSON
+                  节点结构化输出 JSON
                 </summary>
-                <pre className="mt-2 p-3 rounded-xl mono text-[12px] overflow-x-auto max-h-56 bg-[#0F172A] text-[#E2E8F0]">
+                <pre className="mt-2 p-3 rounded-xl mono text-[11.5px] overflow-x-auto max-h-56 bg-[#0F172A] text-[#E2E8F0]">
                   {JSON.stringify(trace.output, null, 2)}
                 </pre>
               </details>
@@ -190,7 +256,7 @@ export function TracePopover({
                   key={ev.seq}
                   className="px-2.5 py-2 rounded-lg mono text-[12px] flex items-center justify-between border border-[var(--line-soft)] bg-[var(--bg)]"
                 >
-                  <Badge tone="accent" className="mono text-[12px]">
+                  <Badge tone="accent" className="mono text-[11.5px]">
                     #{ev.seq} {ev.event.type}
                   </Badge>
                   <span className="text-[var(--muted)]">
