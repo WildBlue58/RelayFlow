@@ -27,7 +27,7 @@ def default_workflow_graph() -> WorkflowGraph:
                 id="hybrid_retriever",
                 kind="hybrid_retriever",
                 label="混合知识检索",
-                position={"x": 40, "y": 140},
+                position={"x": 40, "y": 150},
                 config={
                     "top_k": 4,
                     "rrf_k": 60,
@@ -39,7 +39,7 @@ def default_workflow_graph() -> WorkflowGraph:
                 id="mcp_diagnostics",
                 kind="mcp_tool_call",
                 label="MCP 指标探测",
-                position={"x": 310, "y": 140},
+                position={"x": 400, "y": 150},
                 config={
                     "tool_name": "query_service_metrics",
                     "risk_level": "read",
@@ -51,7 +51,7 @@ def default_workflow_graph() -> WorkflowGraph:
                 id="llm_planner",
                 kind="llm_router",
                 label="根因诊断与方案规划",
-                position={"x": 580, "y": 140},
+                position={"x": 760, "y": 150},
                 config={
                     "tier": "strong",
                     "system_prompt": "基于历史故障库与实时指标给出最小影响回滚方案，严禁编造未检索到的配置版本。",
@@ -63,7 +63,7 @@ def default_workflow_graph() -> WorkflowGraph:
                 id="approval_gate",
                 kind="human_approval",
                 label="高危动作人工审批",
-                position={"x": 860, "y": 60},
+                position={"x": 1130, "y": 40},
                 config={
                     "requires_hitl": True,
                     "side_effect_free": True,
@@ -74,7 +74,7 @@ def default_workflow_graph() -> WorkflowGraph:
                 id="mcp_execute_rollback",
                 kind="mcp_tool_call",
                 label="MCP 受控回滚执行",
-                position={"x": 1140, "y": 60},
+                position={"x": 1500, "y": 40},
                 config={
                     "tool_name": "apply_config_rollback",
                     "risk_level": "write",
@@ -86,7 +86,7 @@ def default_workflow_graph() -> WorkflowGraph:
                 id="answer_verifier",
                 kind="answer_verifier",
                 label="引用核验与复盘输出",
-                position={"x": 1140, "y": 240},
+                position={"x": 1500, "y": 280},
                 config={
                     "require_citations": True,
                     "block_hallucination": True,
@@ -669,14 +669,16 @@ class RelayStorage:
             full_text = f"{d['title']} {d['service']} {' '.join(tags)} {d['content']}"
             d_tokens = set(_tokenize(full_text))
             overlap = len(q_tokens & d_tokens)
-            tag_bonus = sum(2.5 for t in tags if t.lower() in query.lower())
-            svc_bonus = 2.0 if service_hint and d["service"] == service_hint else 0.0
-            kw_score = (overlap / (len(q_tokens) + 3.0)) + tag_bonus * 0.12 + svc_bonus * 0.12
+            tag_hits = sum(1 for t in tags if t.lower() in query.lower())
+            raw_kw = (overlap / (len(q_tokens) + 3.0)) + tag_hits * 0.24
+            raw_vec = _cosine(q_vec, _sparse_vec(full_text))
+            has_content_signal = tag_hits > 0 or raw_vec >= 0.16 or overlap >= 4
+
+            svc_bonus = 0.22 if (has_content_signal and service_hint and d["service"] == service_hint) else 0.0
+            kw_score = raw_kw + svc_bonus
             bm25_scores.append((d["id"], kw_score))
 
-            v_score = _cosine(q_vec, _sparse_vec(full_text))
-            if service_hint and d["service"] == service_hint:
-                v_score += 0.18
+            v_score = raw_vec + (0.16 if (has_content_signal and service_hint and d["service"] == service_hint) else 0.0)
             vec_scores.append((d["id"], v_score))
 
         bm25_ranked = sorted(bm25_scores, key=lambda x: x[1], reverse=True)

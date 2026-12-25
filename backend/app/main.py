@@ -30,6 +30,7 @@ async def lifespan(_: FastAPI):
     await runtime.init()
     yield
     await runtime.close()
+    await mcp_client.close()
 
 
 app = FastAPI(
