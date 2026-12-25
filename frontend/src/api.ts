@@ -2,8 +2,12 @@ import type {
   AGUIEnvelope,
   CheckpointItem,
   EvalRunDetail,
+  EvidenceBundle,
   HealthInfo,
+  HostCallLogItem,
   MCPToolMeta,
+  ReplaySnapshotItem,
+  RunDiffResult,
   RunRecord,
   WorkflowRecord,
 } from './types'
@@ -51,16 +55,39 @@ export const api = {
   approveRun: (
     runId: string,
     payload: {
-      decision: 'approve' | 'reject'
+      decision: 'approve' | 'override' | 'reject'
       idempotency_key: string
       comment: string
       override_target_version?: string
+      override_arguments?: Record<string, unknown>
     },
   ) =>
     req<{ status: string; run: RunRecord; message?: string }>(`/api/runs/${runId}/approve`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  undoRun: (runId: string, payload: { idempotency_key: string; comment?: string }) =>
+    req<{ status: string; undo_result: Record<string, unknown>; run: RunRecord }>(
+      `/api/runs/${runId}/undo`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  getEvidenceBundle: (runId: string) => req<EvidenceBundle>(`/api/runs/${runId}/evidence-bundle`),
+  listHostCalls: (runId: string) => req<HostCallLogItem[]>(`/api/runs/${runId}/host-calls`),
+  createSnapshot: (runId: string, label = '') =>
+    req<ReplaySnapshotItem>(`/api/runs/${runId}/snapshot`, {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    }),
+  listSnapshots: () => req<ReplaySnapshotItem[]>('/api/snapshots'),
+  replaySnapshot: (snapshotId: string) =>
+    req<RunRecord>(`/api/snapshots/${snapshotId}/replay`, { method: 'POST' }),
+  diffRuns: (runId: string, compareTo: string) =>
+    req<RunDiffResult>(`/api/runs/${runId}/diff?compare_to=${encodeURIComponent(compareTo)}`),
 
   listCheckpoints: (runId: string) => req<CheckpointItem[]>(`/api/runs/${runId}/checkpoints`),
   forkRun: (
@@ -71,6 +98,7 @@ export const api = {
       prompt_override?: string
       service_name_override?: string
       simulate_primary_timeout?: boolean
+      replay_snapshot_id?: string
     },
   ) =>
     req<RunRecord>(`/api/runs/${runId}/fork`, {

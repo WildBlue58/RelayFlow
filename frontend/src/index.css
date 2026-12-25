@@ -82,8 +82,56 @@ body,
   animation: rf-pulse 1.3s ease-in-out infinite;
 }
 
+/* Sim-style diagonal marching hatch bar for active running node */
+@keyframes rf-hatch-scroll {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 26px 0;
+  }
+}
+
+.rf-running-hatch {
+  background-image: repeating-linear-gradient(
+    -60deg,
+    rgba(37, 99, 235, 0.92) 0px,
+    rgba(37, 99, 235, 0.92) 10px,
+    rgba(191, 219, 254, 0.45) 10px,
+    rgba(191, 219, 254, 0.45) 18px
+  );
+  background-size: 26px 6px;
+  animation: rf-hatch-scroll 0.75s linear infinite;
+}
+
+.rf-waiting-hatch {
+  background-image: repeating-linear-gradient(
+    -60deg,
+    rgba(217, 119, 6, 0.9) 0px,
+    rgba(217, 119, 6, 0.9) 10px,
+    rgba(253, 230, 138, 0.5) 10px,
+    rgba(253, 230, 138, 0.5) 18px
+  );
+  background-size: 26px 6px;
+  animation: rf-hatch-scroll 1.25s linear infinite;
+}
+
+.rf-resize-handle {
+  height: 5px;
+  cursor: row-resize;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+
+.rf-resize-handle:hover,
+.rf-resize-handle[data-dragging="true"] {
+  background: var(--accent-border);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .rf-pulse-dot {
+  .rf-pulse-dot,
+  .rf-running-hatch,
+  .rf-waiting-hatch {
     animation: none;
   }
 }
